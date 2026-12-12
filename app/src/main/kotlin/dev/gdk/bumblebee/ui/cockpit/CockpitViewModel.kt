@@ -1,5 +1,6 @@
 package dev.gdk.bumblebee.ui.cockpit
 
+import dev.gdk.bumblebee.data.local.distanceKm
 import android.app.Application
 import android.os.BatteryManager
 import androidx.lifecycle.AndroidViewModel
@@ -203,8 +204,8 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             val eta = RideRhythm.serviceEta(due, RideRhythm.paceKmPerDay(rides))
             val zone = ZoneId.systemDefault()
             val past = finished
-                .filter { !it.isDemo && it.mergedIntoId == null && it.gpsDistanceM > 0 }
-                .map { PastRide(it.id, it.startTs, it.gpsDistanceM / 1000.0, rideLabel(it.name, it.startPlace, it.endPlace)) }
+                .filter { !it.isDemo && it.mergedIntoId == null && it.distanceKm() > 0 }
+                .map { PastRide(it.id, it.startTs, it.distanceKm(), rideLabel(it.name, it.startPlace, it.endPlace)) }
             val onThisDay = CockpitInsights.onThisDay(past, LocalDate.now(zone), zone)
             val parkedDistance = parked?.let { spot ->
                 val here = app.latestGps.value?.takeIf { System.currentTimeMillis() - it.ts < 10 * 60_000L }
@@ -217,7 +218,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                 parked = parked,
                 phase = phase,
                 lastRide = last?.let {
-                    LastRideSnippet(it.id, it.gpsDistanceM / 1000.0, it.movingSec, track)
+                    LastRideSnippet(it.id, it.distanceKm(), it.movingSec, track)
                 },
                 servicePlan = soonestPlan(
                     app.capture.allPlans().filter { it.active },

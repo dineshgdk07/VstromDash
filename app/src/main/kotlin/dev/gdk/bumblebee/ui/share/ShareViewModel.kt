@@ -1,5 +1,6 @@
 package dev.gdk.bumblebee.ui.share
 
+import dev.gdk.bumblebee.data.local.distanceKm
 import android.app.Application
 import android.graphics.Bitmap
 import androidx.lifecycle.AndroidViewModel
@@ -279,9 +280,4 @@ private fun RideEntity.toInsight() = RideInsightInput(
     avgMovingSpeedKmh = avgMovingSpeedKmh,
 )
 
-private fun RideEntity.km(): Double {
-    val start = odoStartKm
-    val end = odoEndKm
-    if (start != null && end != null && end >= start) return (end - start).toDouble()
-    return gpsDistanceM / 1000.0
-}
+private fun RideEntity.km(): Double = distanceKm()

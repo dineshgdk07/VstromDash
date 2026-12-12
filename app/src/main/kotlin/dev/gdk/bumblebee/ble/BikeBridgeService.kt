@@ -1,5 +1,6 @@
 package dev.gdk.bumblebee.ble
 
+import dev.gdk.bumblebee.data.local.distanceKm
 import android.Manifest
 import android.app.AlarmManager
 import android.app.NotificationChannel
@@ -681,11 +682,7 @@ class BikeBridgeService : LifecycleService() {
         val tel = app.latestTelemetry.value
         val today = runCatching { app.capture.todayStats().km }.getOrDefault(0.0)
         val last = runCatching { app.capture.lastFinished() }.getOrNull()
-        val lastKm = last?.let { ride ->
-            val s = ride.odoStartKm
-            val e = ride.odoEndKm
-            if (s != null && e != null) (e - s).toDouble() else ride.gpsDistanceM / 1000.0
-        } ?: 0.0
+        val lastKm = last?.distanceKm() ?: 0.0
         val lastLabel = last?.let {
             java.time.format.DateTimeFormatter.ofPattern("HH:mm")
                 .withZone(java.time.ZoneId.systemDefault())

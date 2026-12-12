@@ -1,5 +1,7 @@
 package dev.gdk.bumblebee.ui.explorer
 
+import dev.gdk.bumblebee.ride.MonthRecords
+import dev.gdk.bumblebee.data.local.distanceKm
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -335,6 +337,12 @@ class ExplorerViewModel(application: Application) : AndroidViewModel(application
         val overnight = Instant.ofEpochMilli(entity.startTs).atZone(ZoneId.systemDefault()).toLocalDate() !=
             Instant.ofEpochMilli(endTs).atZone(ZoneId.systemDefault()).toLocalDate()
         val rupeesPerKm = FuelEconomics.costStats(app.capture.fuelFills())?.rollingRupeesPerKm
+        val finished = app.capture.finishedRides()
+        // Judge "longest this month" against the month the ride was in, never against the ride alone.
+        val monthLongest = maxOf(
+            MonthRecords.longestKm(finished.map { it.toRecord() }, entity.startTs, ZoneId.systemDefault()),
+            entity.km(),
+        )
         val extras = detailExtras(
             capture = app.capture,
             entity = entity,
@@ -342,12 +350,12 @@ class ExplorerViewModel(application: Application) : AndroidViewModel(application
             timeline = timeline,
             litres = litres?.first,
             rupeesPerKm = rupeesPerKm,
-            rides = app.capture.finishedRides(),
+            rides = finished,
             routes = emptyMap(),
         )
         return RideDetail(
-            row = entity.toRow(pb, entity.km()),
-            insights = RideInsights.debrief(input, pb, entity.km(), track),
+            row = entity.toRow(pb, monthLongest),
+            insights = RideInsights.debrief(input, pb, monthLongest, track),
             bands = bandShares(entity.speedHistogramJson),
             fuelBarsStart = entity.fuelBarsStart,
             fuelBarsEnd = entity.fuelBarsEnd,
@@ -438,12 +446,7 @@ private fun pauseStopLines(segments: List<dev.gdk.bumblebee.data.local.RideSegme
     }
 }
 
-private fun RideEntity.km(): Double {
-    val s = odoStartKm
-    val e = odoEndKm
-    if (s != null && e != null) return (e - s).toDouble()
-    return gpsDistanceM / 1000.0
-}
+private fun RideEntity.km(): Double = distanceKm()
 
 private fun RideEntity.toInsight() = RideInsightInput(
     startTs = startTs,
@@ -497,9 +500,7 @@ private fun bandShares(json: String?): List<BandShare> {
 
 /** The history views' view of a ride. */
 internal fun dev.gdk.bumblebee.data.local.RideEntity.toFact(): dev.gdk.bumblebee.ride.RideFact {
-    val s = odoStartKm
-    val e = odoEndKm
-    val km = if (s != null && e != null) (e - s).toDouble() else gpsDistanceM / 1000.0
+    val km = distanceKm()
     val name = name
     val start = startPlace
     val end = endPlace
