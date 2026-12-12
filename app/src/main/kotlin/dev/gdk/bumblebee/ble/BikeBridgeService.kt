@@ -153,7 +153,8 @@ class BikeBridgeService : LifecycleService() {
                             deferTelemetry = false
                             deferredNotify?.let { held ->
                                 deferredNotify = null
-                                acceptNotify(app, held)
+                                // Same guard as live frames: one bad frame must not stop the link setup below.
+                                runCatching { acceptNotify(app, held) }
                             }
                             refreshNotification()
                             frameWriter.enqueue(

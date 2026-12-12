@@ -189,6 +189,8 @@ fun AdvancedScreen(onBack: () -> Unit) {
                         runTool("Recording demo") {
                             if (app.connection.value is ConnectionState.Ready) {
                                 "Stop the live bike link before recording a demo."
+                            } else if (app.capture.isRecording) {
+                                "Finish the ride that's recording before recording a demo."
                             } else {
                                 withContext(Dispatchers.IO) {
                                     RideSession(app.capture).run(DemoRideSource(startTs = System.currentTimeMillis()).asTicks(), isDemo = true)

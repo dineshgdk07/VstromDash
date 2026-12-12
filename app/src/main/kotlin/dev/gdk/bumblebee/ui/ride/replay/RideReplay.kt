@@ -490,6 +490,8 @@ private fun speedLegs(frames: List<ReplayFrame>): List<MapLeg> =
 
 private fun mapPins(timeline: RideTimeline, plot: ReplayPlot): List<MapPin> {
     val frames = plot.frames
+    // A ride with no GPS fixes still opens: it just has no pins.
+    if (frames.isEmpty()) return emptyList()
     val pins = mutableListOf(
         MapPin(frames.first().lat, frames.first().lng, MapPinKind.START),
         MapPin(frames.last().lat, frames.last().lng, MapPinKind.END_FLAG),
