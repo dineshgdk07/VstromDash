@@ -27,7 +27,6 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import dev.gdk.bumblebee.BuildConfig
 import dev.gdk.bumblebee.DashApp
 import dev.gdk.bumblebee.ride.GpsFix
 import dev.gdk.bumblebee.ride.RideTimeline
@@ -89,7 +88,6 @@ fun RideScreen(
         onStart = { model.startGpsRide() },
         onStop = { model.stopRide() },
         onEndPaused = { model.endPausedRide() },
-        onDemo = { model.startDemo() },
     )
 }
 
@@ -101,7 +99,6 @@ private fun RideArchive(
     onStart: () -> Unit,
     onStop: () -> Unit,
     onEndPaused: () -> Unit,
-    onDemo: () -> Unit,
 ) {
     val noRides = state.recent.isEmpty() && state.phase != RidePhase.LIVE && state.phase != RidePhase.PAUSED
     val last = state.recent.firstOrNull()
@@ -120,8 +117,6 @@ private fun RideArchive(
                 subtitle = "The road's not going to ride itself.",
                 primaryLabel = "Start ride",
                 onPrimary = onStart,
-                linkLabel = if (BuildConfig.DEBUG && !state.linked) "Run a demo" else null,
-                onLink = if (BuildConfig.DEBUG && !state.linked) onDemo else null,
             )
         } else {
             DistanceTriple(state)
@@ -136,11 +131,20 @@ private fun RideArchive(
                     modifier = Modifier.clickable { onOpenRide(last.id) },
                     header = { SectionLabel(text = "Last ride") },
                 ) {
+                    StatTriple(
+                        columns = listOf(
+                            StatTripleColumn(formatKm(last.km), "Distance", StatTone.Plain),
+                            StatTripleColumn(formatClock(last.movingSec), "Moving", StatTone.Plain),
+                            StatTripleColumn("${last.maxSpeedKmh} km/h", "Top speed", StatTone.Plain),
+                        ),
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
                     RideReplay(
                         timeline = state.lastTimeline,
                         track = state.lastTrack,
                         compact = true,
-                        modifier = Modifier.padding(top = 8.dp),
+                        routeOnly = true,
+                        modifier = Modifier.padding(top = 12.dp),
                     )
                 }
             }
@@ -164,7 +168,7 @@ private fun RideArchive(
                 )
             }
             Text(state.status, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-            RideControls(state, onStart, onStop, onEndPaused, onDemo)
+            RideControls(state, onStart, onStop, onEndPaused)
         }
     }
 }
@@ -277,7 +281,6 @@ private fun RideControls(
     onStart: () -> Unit,
     onStop: () -> Unit,
     onEndPaused: () -> Unit,
-    onDemo: () -> Unit,
 ) {
     when (state.phase) {
         RidePhase.PAUSED -> {
@@ -301,14 +304,6 @@ private fun RideControls(
         }
         RidePhase.IDLE, RidePhase.SUMMARY -> {
             ChunkyButton(text = "Start ride", onClick = onStart, enabled = !state.demoRunning, style = ChunkyStyle.Lime)
-            if (BuildConfig.DEBUG) {
-                ChunkyButton(
-                    text = if (state.demoRunning) "Capturing demo…" else "Developer demo",
-                    onClick = onDemo,
-                    enabled = !state.demoRunning && !state.linked,
-                    style = ChunkyStyle.Outline,
-                )
-            }
         }
     }
 }
@@ -342,7 +337,6 @@ private fun RideEmptyPreview() {
                 onStart = {},
                 onStop = {},
                 onEndPaused = {},
-                onDemo = {},
             )
         }
     }
@@ -394,7 +388,6 @@ private fun RideArchivePreview() {
                 onStart = {},
                 onStop = {},
                 onEndPaused = {},
-                onDemo = {},
             )
         }
     }

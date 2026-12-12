@@ -1,5 +1,6 @@
 package dev.gdk.bumblebee.ui.ride
 
+import dev.gdk.bumblebee.data.local.distanceKm
 import dev.gdk.bumblebee.data.local.RideCaptureRepository
 import dev.gdk.bumblebee.data.local.RideEntity
 import dev.gdk.bumblebee.ride.FuelFill
@@ -53,12 +54,4 @@ internal fun recentPumpPrice(fills: List<FuelFill>): Double? {
     val priced = fills.filter { (it.litres ?: 0.0) > 0 && (it.rupees ?: 0.0) > 0 }.sortedBy { it.ts }.takeLast(3)
     if (priced.isEmpty()) return null
     return priced.sumOf { it.rupees!! } / priced.sumOf { it.litres!! }
-}
-
-/** Odometer distance when both ends are known, else GPS. */
-private fun RideEntity.distanceKm(): Double {
-    val s = odoStartKm
-    val e = odoEndKm
-    if (s != null && e != null) return (e - s).toDouble()
-    return gpsDistanceM / 1000.0
 }
