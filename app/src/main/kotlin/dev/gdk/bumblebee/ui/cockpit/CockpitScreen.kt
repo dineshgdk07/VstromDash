@@ -31,6 +31,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,9 +67,6 @@ import dev.gdk.bumblebee.ui.components.ListRowDot
 import dev.gdk.bumblebee.ui.components.SectionCard
 import dev.gdk.bumblebee.ui.components.SectionLabel
 import dev.gdk.bumblebee.ui.openParkedMaps
-import dev.gdk.bumblebee.ui.theme.BlockCoral
-import dev.gdk.bumblebee.ui.theme.BlockLavender
-import dev.gdk.bumblebee.ui.theme.BlockMint
 import dev.gdk.bumblebee.ui.theme.BlockYellow
 import dev.gdk.bumblebee.ui.theme.BumblebeeTheme
 import dev.gdk.bumblebee.ui.theme.Canvas as CanvasColor
@@ -79,6 +78,7 @@ import dev.gdk.bumblebee.ui.theme.ShapeLg
 import dev.gdk.bumblebee.ui.theme.ShapeMd
 import dev.gdk.bumblebee.ui.theme.ShapePill
 import dev.gdk.bumblebee.ui.theme.Stroke as StrokeColor
+import dev.gdk.bumblebee.ui.theme.Surface as CardSurface
 import dev.gdk.bumblebee.ui.theme.SurfaceRaised
 import dev.gdk.bumblebee.ui.theme.TextPrimary
 import dev.gdk.bumblebee.ui.theme.TextSecondary
@@ -459,14 +459,14 @@ private fun bandStatus(band: ReadinessBand): PillarStatus = when (band) {
 
 @Composable
 private fun LastRideCard(ride: LastRideSnippet, onClick: () -> Unit) {
-    ContextCard(title = "Last ride", color = BlockLavender, onClick = onClick) {
+    ContextCard(title = "Last ride", color = null, onClick = onClick) {
         if (ride.track.size >= 2) {
-            TrackLine(ride.track, Modifier.padding(top = 12.dp).fillMaxWidth().height(72.dp))
+            TrackLine(ride.track, Lime, Modifier.padding(top = 12.dp).fillMaxWidth().height(72.dp))
         }
         Text(
             text = "${String.format(Locale.US, "%.1f km", ride.km)} · ${formatMoving(ride.movingSec)}",
             style = MaterialTheme.typography.bodyMedium,
-            color = OnBlock,
+            color = LocalCardInk.current,
             modifier = Modifier.padding(top = 8.dp),
         )
     }
@@ -474,12 +474,12 @@ private fun LastRideCard(ride: LastRideSnippet, onClick: () -> Unit) {
 
 @Composable
 private fun ServiceDueCard(due: CockpitServiceDue, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    ContextCard(title = due.title, color = BlockYellow, onClick = onClick, modifier = modifier) {
+    ContextCard(title = due.title, color = if (due.due.tone == StatusChipTone.DueSoon || due.due.tone == StatusChipTone.Overdue) BlockYellow else null, onClick = onClick, modifier = modifier) {
         // Half-width card: DueMeter's label pill does not fit, so numbers on one line and a thin bar under them.
         Text(
             text = "${due.due.usedLabel} / ${due.due.totalLabel}",
             style = NumberMedium,
-            color = OnBlock,
+            color = LocalCardInk.current,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 12.dp),
@@ -490,19 +490,19 @@ private fun ServiceDueCard(due: CockpitServiceDue, onClick: () -> Unit, modifier
                 .fillMaxWidth()
                 .height(8.dp)
                 .clip(ShapePill)
-                .background(OnBlock.copy(alpha = 0.15f)),
+                .background(LocalCardInk.current.copy(alpha = 0.15f)),
         ) {
             Box(
                 Modifier
                     .fillMaxHeight()
                     .fillMaxWidth(due.due.fraction.coerceIn(0f, 1f))
-                    .background(if (due.due.tone == StatusChipTone.Overdue) Danger else OnBlock, ShapePill),
+                    .background(if (due.due.tone == StatusChipTone.Overdue) Danger else LocalCardInk.current, ShapePill),
             )
         }
         Text(
             text = due.due.caption,
             style = MaterialTheme.typography.bodyMedium,
-            color = OnBlock,
+            color = LocalCardInk.current,
             modifier = Modifier.padding(top = 8.dp),
         )
     }
@@ -511,11 +511,11 @@ private fun ServiceDueCard(due: CockpitServiceDue, onClick: () -> Unit, modifier
 /** A ride from this date in an earlier year, or last month. */
 @Composable
 private fun OnThisDayCard(memory: OnThisDay, onClick: () -> Unit) {
-    ContextCard(title = memory.title, color = BlockCoral, onClick = onClick) {
+    ContextCard(title = memory.title, color = null, onClick = onClick) {
         Text(
             text = memory.detail,
             style = MaterialTheme.typography.bodyLarge,
-            color = OnBlock,
+            color = LocalCardInk.current,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 8.dp),
@@ -523,7 +523,7 @@ private fun OnThisDayCard(memory: OnThisDay, onClick: () -> Unit) {
         Text(
             text = "Open ride ›",
             style = MaterialTheme.typography.bodyMedium,
-            color = OnBlock,
+            color = LocalCardInk.current,
             modifier = Modifier.padding(top = 4.dp),
         )
     }
@@ -531,20 +531,20 @@ private fun OnThisDayCard(memory: OnThisDay, onClick: () -> Unit) {
 
 @Composable
 private fun ParkedCard(ago: String, distance: String?, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    ContextCard(title = "Parked here", color = BlockMint, onClick = onClick, modifier = modifier) {
+    ContextCard(title = "Parked here", color = null, onClick = onClick, modifier = modifier) {
         Text(
             text = distance ?: ago,
             style = MaterialTheme.typography.titleMedium,
-            color = OnBlock,
+            color = LocalCardInk.current,
             modifier = Modifier.padding(top = 12.dp),
         )
         if (distance != null) {
-            Text(text = "Parked $ago", style = MaterialTheme.typography.bodySmall, color = OnBlock)
+            Text(text = "Parked $ago", style = MaterialTheme.typography.bodySmall, color = LocalCardInk.current)
         }
         Text(
             text = "Open in Maps ›",
             style = MaterialTheme.typography.bodyMedium,
-            color = OnBlock,
+            color = LocalCardInk.current,
             modifier = Modifier.padding(top = 8.dp),
         )
     }
@@ -553,16 +553,18 @@ private fun ParkedCard(ago: String, distance: String?, modifier: Modifier = Modi
 @Composable
 private fun ContextCard(
     title: String,
-    color: Color,
+    // A bright block only when the card needs attention; null keeps the calm dark card.
+    color: Color?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
+    val ink = if (color == null) TextPrimary else OnBlock
     Column(
         modifier
             .fillMaxWidth()
             .clip(ShapeLg)
-            .background(color)
+            .background(color ?: CardSurface)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -573,16 +575,19 @@ private fun ContextCard(
         Text(
             text = title,
             style = MaterialTheme.typography.titleMedium,
-            color = OnBlock,
+            color = if (color == null) Lime else OnBlock,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        content()
+        CompositionLocalProvider(LocalCardInk provides ink) { content() }
     }
 }
 
+/** Text colour inside a [ContextCard]: dark on a bright block, light on a dark card. */
+private val LocalCardInk = staticCompositionLocalOf { OnBlock }
+
 @Composable
-private fun TrackLine(points: List<Pair<Float, Float>>, modifier: Modifier) {
+private fun TrackLine(points: List<Pair<Float, Float>>, color: Color, modifier: Modifier) {
     Canvas(modifier) {
         val minLat = points.minOf { it.first }
         val maxLat = points.maxOf { it.first }
@@ -598,7 +603,7 @@ private fun TrackLine(points: List<Pair<Float, Float>>, modifier: Modifier) {
         }
         drawPath(
             path,
-            OnBlock,
+            color,
             style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
         )
     }

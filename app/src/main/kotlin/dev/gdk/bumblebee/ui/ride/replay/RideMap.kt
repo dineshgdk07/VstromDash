@@ -89,6 +89,8 @@ internal fun RideMapCanvas(
     onSelectTs: ((Long) -> Unit)? = null,
     zoomable: Boolean = true,
     overlay: (DrawScope.(project: (Double, Double) -> Offset) -> Unit)? = null,
+    // False draws only the route on the card, with no map tiles behind it.
+    tiles: Boolean = true,
 ) {
     if (fixes.isEmpty()) return
     val context = LocalContext.current
@@ -119,7 +121,7 @@ internal fun RideMapCanvas(
     // Ask for the tiles on screen whenever the view settles on new ones.
     LaunchedEffect(fitCam) {
         snapshotFlow { camera?.let { SlippyMap.visibleTiles(it, size.width.toDouble(), size.height.toDouble(), tilePx) } }
-            .collect { ids -> if (ids != null) MapTiles.request(context, ids) }
+            .collect { ids -> if (tiles && ids != null) MapTiles.request(context, ids) }
     }
 
     val w = size.width.toDouble()
@@ -201,15 +203,17 @@ internal fun RideMapCanvas(
         Canvas(Modifier.fillMaxSize().then(gestures).then(taps)) {
             val cam = camera ?: return@Canvas
             // Read so the map redraws as tiles arrive.
-            MapTiles.version.intValue
-            drawTiles(cam, tilePx)
-            drawRect(dim)
+            if (tiles) {
+                MapTiles.version.intValue
+                drawTiles(cam, tilePx)
+                drawRect(dim)
+            }
             val project = { lat: Double, lng: Double ->
                 val (x, y) = SlippyMap.toScreen(cam, SlippyMap.worldX(lng), SlippyMap.worldY(lat), size.width.toDouble(), size.height.toDouble(), tilePx)
                 Offset(x.toFloat(), y.toFloat())
             }
             overlay?.invoke(this, project)
-            drawLegs(legs, project)
+            drawLegs(legs, project, if (tiles) 3.dp.toPx() else 5.dp.toPx())
             pins.forEach { drawPin(project(it.lat, it.lng), it.kind) }
             marker?.let { at ->
                 val p = project(at.lat, at.lng)
@@ -217,6 +221,7 @@ internal fun RideMapCanvas(
                 drawCircle(Lime, 4.dp.toPx(), p)
             }
             // OpenStreetMap's tile licence asks for this credit wherever its tiles are shown.
+            if (!tiles) return@Canvas
             val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                 textSize = 9.dp.toPx()
                 color = android.graphics.Color.argb(170, 255, 255, 255)
@@ -278,8 +283,7 @@ internal fun DrawScope.drawTiles(cam: MapCamera, tilePx: Double) {
     }
 }
 
-private fun DrawScope.drawLegs(legs: List<MapLeg>, project: (Double, Double) -> Offset) {
-    val stroke = 3.dp.toPx()
+private fun DrawScope.drawLegs(legs: List<MapLeg>, project: (Double, Double) -> Offset, stroke: Float) {
     for (leg in legs) {
         drawLine(
             leg.color,

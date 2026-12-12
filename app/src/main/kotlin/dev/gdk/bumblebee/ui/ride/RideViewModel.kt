@@ -11,10 +11,7 @@ import dev.gdk.bumblebee.DashApp
 import dev.gdk.bumblebee.ble.BikeBridgeService
 import dev.gdk.bumblebee.ble.ConnectionState
 import dev.gdk.bumblebee.data.local.RideEntity
-import dev.gdk.bumblebee.data.local.RideSession
-import dev.gdk.bumblebee.data.local.asTicks
 import dev.gdk.bumblebee.ride.CompassCardinal
-import dev.gdk.bumblebee.ride.DemoRideSource
 import dev.gdk.bumblebee.ride.FuelEconomics
 import dev.gdk.bumblebee.ride.Ghost
 import dev.gdk.bumblebee.ride.RideAnalytics
@@ -161,7 +158,6 @@ data class RideUiState(
 
 class RideViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as DashApp
-    private val session = RideSession(app.capture)
     @Volatile private var demoRunning = false
     private var cachedRides: List<RideEntity> = emptyList()
     private var cachedParked: GpsFix? = null
@@ -243,28 +239,6 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
         if (_ui.value.linked || demoRunning) return
         BikeBridgeService.stopGpsRide(getApplication())
         viewModelScope.launch { refreshArchive() }
-    }
-
-    fun startDemo() {
-        if (demoRunning || _ui.value.phase == RidePhase.LIVE) return
-        if (app.connection.value is ConnectionState.Ready) {
-            _ui.value = _ui.value.copy(status = "Stop the live bike link before running a demo.")
-            return
-        }
-        viewModelScope.launch {
-            demoRunning = true
-            _ui.value = _ui.value.copy(demoRunning = true, status = "Capturing demo ride…")
-            try {
-                withContext(Dispatchers.IO) {
-                    session.run(DemoRideSource(startTs = System.currentTimeMillis()).asTicks(), isDemo = true)
-                }
-            } catch (e: Exception) {
-                _ui.value = _ui.value.copy(status = e.message ?: "Demo ride failed")
-            } finally {
-                demoRunning = false
-                refreshArchive()
-            }
-        }
     }
 
     fun openRide(id: Long) {
