@@ -40,23 +40,30 @@ data class CostStats(
 
 object FuelEconomics {
 
+    /** Oldest first; fills logged at the same moment fall back to odometer order. */
+    fun chronological(fills: List<FuelFill>): List<FuelFill> =
+        fills.sortedWith(compareBy<FuelFill>({ it.ts }, { it.odometerKm }, { it.id }))
+
     /**
      * Economy between two full-tank fills. Litres are every fill after the
      * opening full tank, up to and including the closing one. Partials do not
-     * close a tank. A result more than 30% off the median is an outlier until
-     * the rider confirms it.
+     * close a tank. If any of those fills has no litres, the tank cannot be
+     * measured and is left out rather than counting the missing fuel as zero.
+     * A result more than 30% off the median is an outlier until the rider
+     * confirms it.
      */
     fun tankSpans(fills: List<FuelFill>): List<TankSpan> {
-        val asc = fills.sortedBy { it.ts }
+        val asc = chronological(fills)
         val fullAt = asc.indices.filter { asc[it].isFullTank }
         val drafts = mutableListOf<TankSpan>()
         for (i in 1 until fullAt.size) {
             val open = asc[fullAt[i - 1]]
             val close = asc[fullAt[i]]
             val between = asc.subList(fullAt[i - 1] + 1, fullAt[i] + 1)
+            if (between.any { (it.litres ?: 0.0) <= 0.0 }) continue
             val litres = between.sumOf { it.litres ?: 0.0 }
             val km = (close.odometerKm - open.odometerKm).toDouble()
-            if (km <= 0.0 || litres <= 0.0) continue
+            if (km <= 0.0) continue
             val priced = between.all { it.rupees != null && it.rupees > 0.0 }
             val rupees = if (priced) between.sumOf { it.rupees ?: 0.0 } else null
             drafts += TankSpan(
@@ -113,36 +120,25 @@ object FuelEconomics {
         return if (pairs.isEmpty()) null else pairs.map { it.second }.average()
     }
 
-    fun totalIntervals(fills: List<FuelFill>): Int {
-        val asc = fills.sortedBy { it.ts }
-        var n = 0
-        for (i in 1 until asc.size) {
-            if (asc[i].odometerKm - asc[i - 1].odometerKm > 0) n++
-        }
-        return n
-    }
-
-    fun perTankRupeesPerKm(fills: List<FuelFill>): List<Pair<Long, Double>> {
-        val asc = fills.sortedBy { it.ts }
-        val out = mutableListOf<Pair<Long, Double>>()
-        for (i in 1 until asc.size) {
-            val km = (asc[i].odometerKm - asc[i - 1].odometerKm).toDouble()
-            val rupees = asc[i].rupees
-            if (km > 0 && rupees != null && rupees > 0.0) out += asc[i].id to (rupees / km)
-        }
-        return out
-    }
-
+    /**
+     * Running cost from the same full-to-full tanks as km/L, so a partial fill
+     * never counts as a whole tank. Rolling is the last [count] priced tanks,
+     * total rupees over total km. Outliers wait for the rider like km/L does.
+     */
     fun costStats(fills: List<FuelFill>, count: Int = 5): CostStats? {
-        val priced = perTankRupeesPerKm(fills)
+        val usable = tankSpans(fills).filter { !it.outlier }
+        val priced = usable.filter { it.rupeesPerKm != null }
         if (priced.isEmpty()) return null
         return CostStats(
-            rollingRupeesPerKm = priced.takeLast(count).map { it.second }.average(),
-            lifetimeRupeesPerKm = priced.map { it.second }.average(),
+            rollingRupeesPerKm = rupeesPerKm(priced.takeLast(count)),
+            lifetimeRupeesPerKm = rupeesPerKm(priced),
             pricedIntervals = priced.size,
-            totalIntervals = totalIntervals(fills),
+            totalIntervals = usable.size,
         )
     }
+
+    private fun rupeesPerKm(spans: List<TankSpan>): Double =
+        spans.sumOf { it.rupeesPerKm!! * it.km } / spans.sumOf { it.km }
 
     /** Litres for a distance. Prefers tank km/L; bike cluster km/L is a fallback and must be labelled. */
     fun litresBurnt(distanceKm: Double, tankKmPerL: Double?, bikeKmPerL: Double?): Pair<Double, Boolean>? {
