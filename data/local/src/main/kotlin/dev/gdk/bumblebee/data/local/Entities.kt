@@ -140,6 +140,12 @@ data class FuelEventEntity(
     val isFullTank: Boolean = true,
     val pricePerLitre: Double? = null,
     val outlierConfirmed: Boolean = false,
+    /**
+     * False for a fill whose time of day nobody knows: the old fill form saved every fill
+     * at 12 noon, so those fills show "time not set" instead of a made-up 12:00 PM.
+     * Only the label changes; ordering and km/L still use [ts].
+     */
+    val timeSet: Boolean = true,
 )
 
 /** Per-day aggregates so trends stay O(days) (insights spec B4). date = ISO yyyy-MM-dd. */

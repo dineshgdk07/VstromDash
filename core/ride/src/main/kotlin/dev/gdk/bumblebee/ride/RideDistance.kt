@@ -48,21 +48,36 @@ fun RideAggregates.distanceKm(): Double =
     RideDistance.km(odoStartKm, odoEndKm, gpsDistanceM, (endTs - startTs).takeIf { it > 0 })
 
 /**
- * Records within one calendar month. A ride's "longest this month" is judged against the rides
- * of the month it was ridden in, not the month you happen to be looking from.
+ * Records within one calendar month. A ride's "longest this month" and "fastest this month" are
+ * judged against the rides of the month it was ridden in, not the month you happen to be looking
+ * from. Both records use the same month rule, so they can never disagree about which rides count.
  */
 object MonthRecords {
     fun monthOf(ts: Long, zone: ZoneId): YearMonth = YearMonth.from(Instant.ofEpochMilli(ts).atZone(zone))
 
-    /** The longest ride in the month that holds [ts], or 0 when that month has none. */
-    fun longestKm(rides: List<RideRecord>, ts: Long, zone: ZoneId): Double {
+    /** The rides started in the month that holds [ts]. */
+    fun inMonthOf(rides: List<RideRecord>, ts: Long, zone: ZoneId): List<RideRecord> {
         val month = monthOf(ts, zone)
-        return rides.filter { monthOf(it.startTs, zone) == month }.maxOfOrNull { it.km } ?: 0.0
+        return rides.filter { monthOf(it.startTs, zone) == month }
     }
 
+    /** The longest ride in the month that holds [ts], or 0 when that month has none. */
+    fun longestKm(rides: List<RideRecord>, ts: Long, zone: ZoneId): Double =
+        inMonthOf(rides, ts, zone).maxOfOrNull { it.km } ?: 0.0
+
     /** The highest top speed in the month that holds [ts], or 0 when that month has none. */
-    fun topSpeedKmh(rides: List<RideRecord>, ts: Long, zone: ZoneId): Int {
-        val month = monthOf(ts, zone)
-        return rides.filter { monthOf(it.startTs, zone) == month }.maxOfOrNull { it.maxSpeedKmh } ?: 0
-    }
+    fun topSpeedKmh(rides: List<RideRecord>, ts: Long, zone: ZoneId): Int =
+        inMonthOf(rides, ts, zone).maxOfOrNull { it.maxSpeedKmh } ?: 0
+
+    /** The month's longest ride, or null when no ride in it has any distance. Earliest wins a tie. */
+    fun longestRide(rides: List<RideRecord>, ts: Long, zone: ZoneId): RideRecord? =
+        inMonthOf(rides, ts, zone).filter { it.km > 0.0 }
+            .sortedBy { it.startTs }
+            .maxByOrNull { it.km }
+
+    /** The month's fastest ride by top speed, or null when no ride in it has one. Earliest wins a tie. */
+    fun fastestRide(rides: List<RideRecord>, ts: Long, zone: ZoneId): RideRecord? =
+        inMonthOf(rides, ts, zone).filter { it.maxSpeedKmh > 0 }
+            .sortedBy { it.startTs }
+            .maxByOrNull { it.maxSpeedKmh }
 }

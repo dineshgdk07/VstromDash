@@ -70,6 +70,8 @@ import dev.gdk.bumblebee.ride.Challenge
 import dev.gdk.bumblebee.ride.GpsFix
 import dev.gdk.bumblebee.ride.PersonalRecord
 import dev.gdk.bumblebee.ride.RideFact
+import dev.gdk.bumblebee.ride.Territory
+import dev.gdk.bumblebee.ride.TrackPlot
 import dev.gdk.bumblebee.ride.RideHistory
 import dev.gdk.bumblebee.ride.RidingDna
 import dev.gdk.bumblebee.ride.ShareMetrics
@@ -84,14 +86,11 @@ import dev.gdk.bumblebee.ui.ride.replay.MapLeg
 import dev.gdk.bumblebee.ui.ride.replay.RideMapCanvas
 import dev.gdk.bumblebee.ui.sharecard.DnaCard
 import dev.gdk.bumblebee.ui.sharecard.RidingDnaPainter
-import dev.gdk.bumblebee.ui.theme.BlockCoral
-import dev.gdk.bumblebee.ui.theme.BlockLavender
-import dev.gdk.bumblebee.ui.theme.BlockMint
-import dev.gdk.bumblebee.ui.theme.BlockYellow
+import dev.gdk.bumblebee.ui.sharecard.TerritoryCard
+import dev.gdk.bumblebee.ui.sharecard.TerritoryPainter
 import dev.gdk.bumblebee.ui.theme.Danger
 import dev.gdk.bumblebee.ui.theme.Lime
 import dev.gdk.bumblebee.ui.theme.NumberMedium
-import dev.gdk.bumblebee.ui.theme.OnBlock
 import dev.gdk.bumblebee.ui.theme.ShapeLg
 import dev.gdk.bumblebee.ui.theme.ShapeMd
 import dev.gdk.bumblebee.ui.theme.ShapePill
@@ -115,12 +114,12 @@ import java.time.format.TextStyle
 import java.util.Locale
 
 /** The Discover screens, opened from the strip on the Explorer tab. */
-enum class Discover(val route: String, val label: String, val icon: ImageVector, val tint: Color) {
-    RECORDS("explorer/records", "Records", Icons.Rounded.EmojiEvents, BlockYellow),
-    YEAR("explorer/heat", "Year", Icons.Rounded.CalendarMonth, Lime),
-    TERRITORY("explorer/territory", "Territory", Icons.Rounded.Map, BlockMint),
-    BADGES("explorer/badges", "Badges", Icons.Rounded.MilitaryTech, BlockCoral),
-    DNA("explorer/dna", "Riding DNA", Icons.Rounded.Fingerprint, BlockLavender),
+enum class Discover(val route: String, val label: String, val icon: ImageVector) {
+    RECORDS("explorer/records", "Records", Icons.Rounded.EmojiEvents),
+    YEAR("explorer/heat", "Year", Icons.Rounded.CalendarMonth),
+    TERRITORY("explorer/territory", "Territory", Icons.Rounded.Map),
+    BADGES("explorer/badges", "Badges", Icons.Rounded.MilitaryTech),
+    DNA("explorer/dna", "Riding DNA", Icons.Rounded.Fingerprint),
 }
 
 /** One row of small tiles, so the Explorer tab stays uncluttered. */
@@ -129,14 +128,16 @@ internal fun DiscoverStrip(onOpen: (Discover) -> Unit, onYearRecap: () -> Unit) 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SectionLabel(text = "Discover")
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StripTile("Year recap", Icons.Rounded.AutoAwesome, BlockLavender, onYearRecap)
-            Discover.entries.forEach { StripTile(it.label, it.icon, it.tint) { onOpen(it) } }
+            StripTile("Year recap", Icons.Rounded.AutoAwesome, onYearRecap)
+            Discover.entries.forEach { StripTile(it.label, it.icon) { onOpen(it) } }
         }
     }
 }
 
 @Composable
-private fun StripTile(label: String, icon: ImageVector, tint: Color, onClick: () -> Unit) {
+private fun StripTile(label: String, icon: ImageVector, onClick: () -> Unit) {
+    // One accent for every tile, the same dark card and bike-colour accent as the Cockpit.
+    val tint = Lime
     Column(
         Modifier
             .width(92.dp)
@@ -201,7 +202,7 @@ private fun RecordTile(record: PersonalRecord, modifier: Modifier, onOpenRide: (
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Icon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = BlockYellow, modifier = Modifier.size(20.dp))
+        Icon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = Lime, modifier = Modifier.size(20.dp))
         Text(record.title.uppercase(Locale.ENGLISH), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
         Text(record.value, style = NumberMedium, color = TextPrimary, maxLines = 1)
         Text(record.detail, style = MaterialTheme.typography.bodySmall, color = TextSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -302,6 +303,8 @@ private fun HeatGrid(year: Int, heat: Map<LocalDate, Double>, picked: LocalDate?
 fun TerritoryScreen(onBack: () -> Unit, onOpenRide: (Long) -> Unit) {
     val state by discoverModel().ui.collectAsStateWithLifecycle()
     val territory = state.territory
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     DiscoverPage("Your territory", onBack) {
         if (state.loaded && (territory == null || territory.cells.isEmpty())) {
             EmptyState(headline = "The map is all fog", subtitle = "Ride with GPS on and the roads you take clear it.", primaryLabel = "Back", onPrimary = onBack)
@@ -327,6 +330,11 @@ fun TerritoryScreen(onBack: () -> Unit, onOpenRide: (Long) -> Unit) {
             YearStat(String.format(Locale.US, "%,.0f km²", territory.areaKm2), "uncovered", Modifier.weight(1f))
             YearStat(territory.farthestKm?.let { String.format(Locale.US, "%,.0f km", it) } ?: "—", "farthest from home", Modifier.weight(1f))
         }
+        ChunkyButton(
+            text = "Share my territory",
+            onClick = { scope.launch { shareTerritory(context, tracks, territory, state.rides) } },
+            style = ChunkyStyle.Lime,
+        )
         val fresh = state.rides
             .filter { (territory.newCells[it.id] ?: 0) >= 4 }
             .sortedByDescending { it.startTs }
@@ -351,6 +359,36 @@ fun TerritoryScreen(onBack: () -> Unit, onOpenRide: (Long) -> Unit) {
             }
         }
     }
+}
+
+/**
+ * Every road ridden, as a poster. Each track loses its first and last 500 m first, the same
+ * rule as ride share cards, so home is not on it; no map tiles are drawn.
+ */
+private suspend fun shareTerritory(context: Context, tracks: List<List<GpsFix>>, territory: Territory, rides: List<RideFact>) {
+    val file = withContext(Dispatchers.Default) {
+        val card = TerritoryCard(
+            tracks = TrackPlot.forShare(tracks),
+            stats = listOf(
+                "Ground covered" to String.format(Locale.US, "%,.0f km²", territory.areaKm2),
+                "Farthest from home" to (territory.farthestKm?.let { String.format(Locale.US, "%,.0f km", it) } ?: "—"),
+                "Rides" to String.format(Locale.US, "%,d", rides.size),
+                "Kilometres" to String.format(Locale.US, "%,.0f", rides.sumOf { it.km }),
+            ),
+        )
+        val bmp = TerritoryPainter.paint(context, card)
+        val dir = File(context.cacheDir, "share").apply { mkdirs() }
+        File(dir, "territory.png").also { out -> FileOutputStream(out).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+    }
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.share", file)
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = "image/png"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_TEXT, String.format(Locale.US, "Every road I've ridden: %,.0f km² of ground covered.", territory.areaKm2))
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        clipData = ClipData.newRawUri("territory.png", uri)
+    }
+    context.startActivity(Intent.createChooser(send, "Share territory"))
 }
 
 /** A fog layer with every track wiped out of it, then the tracks drawn thin on top. */
@@ -409,7 +447,7 @@ private fun ChallengeRow(challenge: Challenge) {
             Text(challenge.detail, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f).height(8.dp).clip(ShapePill).background(SurfaceRaised)) {
-                    Box(Modifier.fillMaxHeight().fillMaxWidth(challenge.fraction.coerceAtLeast(0.02f)).background(if (challenge.done) Lime else BlockYellow, ShapePill))
+                    Box(Modifier.fillMaxHeight().fillMaxWidth(challenge.fraction.coerceAtLeast(0.02f)).background(if (challenge.done) Lime else Lime, ShapePill))
                 }
                 Text(
                     "${fmt(challenge.progress)}/${fmt(challenge.target)}",
@@ -443,15 +481,15 @@ private fun BadgeTile(badge: Badge, modifier: Modifier) {
     Column(
         modifier
             .clip(ShapeLg)
-            .background(if (on) BlockYellow.copy(alpha = 0.14f) else Surface)
+            .background(if (on) Lime.copy(alpha = 0.14f) else Surface)
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Icon(Icons.Rounded.MilitaryTech, contentDescription = null, tint = if (on) BlockYellow else TextDisabled, modifier = Modifier.size(28.dp))
+        Icon(Icons.Rounded.MilitaryTech, contentDescription = null, tint = if (on) Lime else TextDisabled, modifier = Modifier.size(28.dp))
         Text(badge.title, style = MaterialTheme.typography.titleSmall, color = if (on) TextPrimary else TextSecondary)
         Text(badge.detail, style = MaterialTheme.typography.bodySmall, color = TextSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (on) {
-            Text(badge.earnedOn?.let { "Earned ${DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH).format(it)}" }.orEmpty(), style = MaterialTheme.typography.labelSmall, color = BlockYellow)
+            Text(badge.earnedOn?.let { "Earned ${DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH).format(it)}" }.orEmpty(), style = MaterialTheme.typography.labelSmall, color = Lime)
         } else {
             Box(Modifier.fillMaxWidth().height(6.dp).clip(ShapePill).background(SurfaceRaised)) {
                 Box(Modifier.fillMaxHeight().fillMaxWidth(badge.progress.coerceAtLeast(0.02f)).background(TextSecondary, ShapePill))
@@ -476,12 +514,12 @@ fun DnaScreen(onBack: () -> Unit) {
             return@DiscoverPage
         }
         Column(
-            Modifier.fillMaxWidth().background(BlockLavender, ShapeLg).padding(20.dp),
+            Modifier.fillMaxWidth().background(Surface, ShapeLg).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text("YOU ARE A", style = MaterialTheme.typography.labelMedium, color = OnBlock.copy(alpha = 0.7f))
-            Text(dna.persona.uppercase(Locale.ENGLISH), style = MaterialTheme.typography.headlineLarge, color = OnBlock)
-            Text(dna.tagline, style = MaterialTheme.typography.bodyLarge, color = OnBlock)
+            Text("YOU ARE A", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+            Text(dna.persona.uppercase(Locale.ENGLISH), style = MaterialTheme.typography.headlineLarge, color = Lime)
+            Text(dna.tagline, style = MaterialTheme.typography.bodyLarge, color = TextPrimary)
         }
         SectionCard(header = { SectionLabel(text = "Traits") }) {
             Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -492,7 +530,7 @@ fun DnaScreen(onBack: () -> Unit) {
                             Text(trait.caption, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                         }
                         Box(Modifier.fillMaxWidth().height(8.dp).clip(ShapePill).background(SurfaceRaised)) {
-                            Box(Modifier.fillMaxHeight().fillMaxWidth(trait.value.coerceIn(0.02f, 1f)).background(BlockYellow, ShapePill))
+                            Box(Modifier.fillMaxHeight().fillMaxWidth(trait.value.coerceIn(0.02f, 1f)).background(Lime, ShapePill))
                         }
                     }
                 }

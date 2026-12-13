@@ -20,7 +20,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MaintenancePlanEntity::class,
         RideSegmentEntity::class,
     ],
-    version = 10,
+    version = 11,
     exportSchema = true,
 )
 abstract class BumblebeeDb : RoomDatabase() {
@@ -154,9 +154,30 @@ abstract class BumblebeeDb : RoomDatabase() {
             }
         }
 
+        /**
+         * Fills get a "time set" flag. Fills the old form saved at 12 noon are marked as having
+         * no time, so the log stops showing a made-up 12:00 PM for them.
+         */
+        private val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE fuel_events ADD COLUMN timeSet INTEGER NOT NULL DEFAULT 1")
+                markOldFormFills(db, java.time.ZoneId.systemDefault())
+            }
+        }
+
+        internal fun markOldFormFills(db: SupportSQLiteDatabase, zone: java.time.ZoneId) {
+            val untimed = mutableListOf<Long>()
+            db.query("SELECT id, ts, source, type FROM fuel_events WHERE source = 'RIDER' AND type = 'REFUEL'").use { c ->
+                while (c.moveToNext()) {
+                    if (FuelTime.savedByOldForm(c.getString(2), c.getString(3), c.getLong(1), zone)) untimed += c.getLong(0)
+                }
+            }
+            untimed.forEach { db.execSQL("UPDATE fuel_events SET timeSet = 0 WHERE id = ?", arrayOf<Any>(it)) }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8,
-            MIGRATION_8_9, MIGRATION_9_10,
+            MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11,
         )
 
         fun create(context: Context): BumblebeeDb =

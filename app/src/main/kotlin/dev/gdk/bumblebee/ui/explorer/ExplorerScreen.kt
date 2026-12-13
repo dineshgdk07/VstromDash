@@ -66,11 +66,10 @@ import dev.gdk.bumblebee.ui.ride.RideRow
 import dev.gdk.bumblebee.ride.GoalView
 import dev.gdk.bumblebee.ui.ride.formatClock
 import dev.gdk.bumblebee.ui.ride.formatKm
-import dev.gdk.bumblebee.ui.theme.BlockLavender
+import dev.gdk.bumblebee.ui.theme.Surface as CardSurface
 import dev.gdk.bumblebee.ui.theme.BumblebeeTheme
 import dev.gdk.bumblebee.ui.theme.Canvas
 import dev.gdk.bumblebee.ui.theme.Lime
-import dev.gdk.bumblebee.ui.theme.OnBlock
 import dev.gdk.bumblebee.ui.theme.ShapeXs
 import dev.gdk.bumblebee.ui.theme.SurfaceRaised
 import dev.gdk.bumblebee.ui.theme.ShapeLg
@@ -386,6 +385,7 @@ private enum class PatternKind(val title: String) {
     TIME("Time of day"),
     ROUTES("Repeat routes"),
     LONGEST("Longest ride"),
+    FASTEST("Fastest ride"),
 }
 
 /** The month's recap leads; the patterns follow. */
@@ -396,6 +396,7 @@ private fun patternPages(state: ExplorerUiState): List<PatternKind> = buildList 
     if (state.timeOfDayKm.any { it > 0.0 }) add(PatternKind.TIME)
     if (state.routes.isNotEmpty()) add(PatternKind.ROUTES)
     if (state.longest != null) add(PatternKind.LONGEST)
+    if (state.fastest != null) add(PatternKind.FASTEST)
 }
 
 @Composable
@@ -408,12 +409,12 @@ private fun PatternCard(
         Modifier
             .fillMaxWidth()
             .clip(ShapeLg)
-            .background(BlockLavender)
+            .background(CardSurface)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         content = {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = OnBlock)
+            Text(title, style = MaterialTheme.typography.titleMedium, color = Lime)
             content()
         },
     )
@@ -426,6 +427,7 @@ private fun PatternBody(kind: PatternKind, state: ExplorerUiState) {
         PatternKind.TIME -> KmBars(listOf("AM", "PM", "Eve", "Night"), state.timeOfDayKm)
         PatternKind.ROUTES -> RouteLines(state)
         PatternKind.LONGEST -> LongestLine(state.longest)
+        PatternKind.FASTEST -> FastestLine(state.fastest)
         PatternKind.RECAP -> MonthRecap(state)
         PatternKind.MONTHS -> MonthBars(state)
     }
@@ -447,7 +449,7 @@ private fun MonthBars(state: ExplorerUiState) {
                 Text(
                     if (t.km > 0) String.format("%.0f", t.km) else "",
                     style = MaterialTheme.typography.labelSmall,
-                    color = OnBlock,
+                    color = TextPrimary,
                     maxLines = 1,
                 )
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.BottomCenter) {
@@ -455,18 +457,18 @@ private fun MonthBars(state: ExplorerUiState) {
                     if (projected != null) {
                         Box(
                             Modifier.fillMaxWidth().fillMaxHeight((projected / peak).toFloat().coerceIn(0.02f, 1f))
-                                .background(OnBlock.copy(alpha = 0.15f), ShapeXs),
+                                .background(TextPrimary.copy(alpha = 0.15f), ShapeXs),
                         )
                     }
                     Box(
                         Modifier.fillMaxWidth().fillMaxHeight((t.km / peak).toFloat().coerceIn(0.02f, 1f))
-                            .background(if (current) OnBlock else OnBlock.copy(alpha = 0.45f), ShapeXs),
+                            .background(if (current) Lime else TextPrimary.copy(alpha = 0.3f), ShapeXs),
                     )
                 }
                 Text(
                     t.month.month.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.getDefault()),
                     style = MaterialTheme.typography.labelSmall,
-                    color = OnBlock,
+                    color = TextPrimary,
                 )
             }
         }
@@ -475,7 +477,7 @@ private fun MonthBars(state: ExplorerUiState) {
         Text(
             "On pace for ${String.format("%.0f", it)} km this month",
             style = MaterialTheme.typography.bodyMedium,
-            color = OnBlock,
+            color = TextPrimary,
         )
     }
 }
@@ -544,16 +546,16 @@ private fun MonthRecap(state: ExplorerUiState) {
     val tracks = state.tracks.values.filter { it.size >= 2 }
     if (tracks.isNotEmpty()) MonthMap(tracks)
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Open recap", style = MaterialTheme.typography.labelLarge, color = OnBlock)
-        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = OnBlock, modifier = Modifier.size(20.dp))
+        Text("Open recap", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(20.dp))
     }
 }
 
 @Composable
 private fun RecapNumber(value: String, label: String) {
     Column {
-        Text(value, style = MaterialTheme.typography.titleLarge, color = OnBlock)
-        Text(label, style = MaterialTheme.typography.labelSmall, color = OnBlock.copy(alpha = 0.7f))
+        Text(value, style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
     }
 }
 
@@ -568,7 +570,7 @@ private fun KmBars(labels: List<String>, values: List<Double>) {
             Text(
                 label,
                 style = MaterialTheme.typography.labelSmall,
-                color = OnBlock,
+                color = TextPrimary,
                 modifier = Modifier.width(40.dp),
             )
             Box(
@@ -576,14 +578,14 @@ private fun KmBars(labels: List<String>, values: List<Double>) {
                     .weight(1f)
                     .height(8.dp)
                     .clip(ShapePill)
-                    .background(OnBlock.copy(alpha = 0.2f)),
+                    .background(TextPrimary.copy(alpha = 0.2f)),
             ) {
                 if (km > 0) {
                     Box(
                         Modifier
                             .fillMaxHeight()
                             .fillMaxWidth(((km / peak).toFloat()).coerceIn(0.04f, 1f))
-                            .background(OnBlock),
+                            .background(Lime),
                     )
                 }
             }
@@ -601,7 +603,7 @@ private fun RouteLines(state: ExplorerUiState) {
                 route.litresEst?.let { append(" · est. ${"%.1f".format(it)} L") }
             },
             style = MaterialTheme.typography.bodyMedium,
-            color = OnBlock,
+            color = TextPrimary,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
@@ -611,11 +613,22 @@ private fun RouteLines(state: ExplorerUiState) {
 @Composable
 private fun LongestLine(ride: LongestRide?) {
     if (ride == null) return
-    Text(ride.label, style = MaterialTheme.typography.bodyMedium, color = OnBlock)
+    Text(ride.label, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
     Text(
         "${formatKm(ride.km)} · ${formatClock(ride.movingSec)} moving",
         style = MaterialTheme.typography.bodyMedium,
-        color = OnBlock,
+        color = TextPrimary,
+    )
+}
+
+@Composable
+private fun FastestLine(ride: FastestRide?) {
+    if (ride == null) return
+    Text(ride.label, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+    Text(
+        "${ride.topKmh} km/h top · ${formatKm(ride.km)}",
+        style = MaterialTheme.typography.bodyMedium,
+        color = TextPrimary,
     )
 }
 
@@ -636,7 +649,7 @@ private fun MonthMap(tracks: List<List<GpsFix>>) {
             }
             drawPath(
                 path,
-                OnBlock,
+                Lime,
                 style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
             )
         }

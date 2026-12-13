@@ -434,9 +434,12 @@ private fun FuelEventEntity.toSnapshot() = SnapshotFuel(
     remoteId, syncedAt, isFullTank, pricePerLitre, outlierConfirmed,
 )
 
+// A backup carries no time flag, so a restored fill the old form saved at noon is marked the
+// same way the database upgrade marks it.
 private fun SnapshotFuel.toEntity(rideId: Long?) = FuelEventEntity(
     0, ts, rideId, odometerKm, barsBefore, barsAfter, type, source, litres, cost, note, lat, lng,
     remoteId, syncedAt, isFullTank, pricePerLitre, outlierConfirmed,
+    timeSet = !FuelTime.savedByOldForm(source, type, ts, java.time.ZoneId.systemDefault()),
 )
 
 private fun DailyRollupEntity.toSnapshot() = SnapshotRollup(date, km, rides, movingSec, maxSpeedKmh, fuelBarsUsed)

@@ -34,18 +34,25 @@ object RideInsights {
         ride: RideInsightInput,
         allTimeMaxKmh: Int,
         monthLongestKm: Double,
+        standing: RideStanding? = null,
     ): InsightLine? {
-        val lines = forRide(ride, allTimeMaxKmh, monthLongestKm)
+        val lines = forRide(ride, allTimeMaxKmh, monthLongestKm, standing)
         return lines.firstOrNull { it.kind == InsightKind.INSIGHT } ?: lines.firstOrNull()
     }
 
-    /** At most three lines, notability first: PB, longest, pace, then facts. */
+    /**
+     * At most three lines, notability first: PB, longest, fastest this month, pace, then facts.
+     * When [standing] is given (the app always gives it), the record lines come from it, the
+     * same [RideRecords] rule every other badge uses; [allTimeMaxKmh] and [monthLongestKm] are
+     * then ignored. Without it there is no month-fastest line.
+     */
     fun forRide(
         ride: RideInsightInput,
         allTimeMaxKmh: Int = ride.maxSpeedKmh,
         monthLongestKm: Double = ride.km,
+        standing: RideStanding? = null,
     ): List<InsightLine> {
-        val lines = candidates(ride, allTimeMaxKmh, monthLongestKm)
+        val lines = candidates(ride, allTimeMaxKmh, monthLongestKm, standing)
         return lines.take(3)
     }
 
@@ -55,9 +62,10 @@ object RideInsights {
         allTimeMaxKmh: Int = ride.maxSpeedKmh,
         monthLongestKm: Double = ride.km,
         track: List<GpsFix> = emptyList(),
+        standing: RideStanding? = null,
     ): List<InsightLine> {
         val out = ArrayList<InsightLine>()
-        out += candidates(ride, allTimeMaxKmh, monthLongestKm)
+        out += candidates(ride, allTimeMaxKmh, monthLongestKm, standing)
         clockSplit(ride)?.let { if (out.none { line -> line.title == it.title }) out += it }
         out += TrackInsights.lines(track, ride)
         if (out.none { it.title == "Distance" }) out += distanceFact(ride)
@@ -68,10 +76,18 @@ object RideInsights {
         ride: RideInsightInput,
         allTimeMaxKmh: Int,
         monthLongestKm: Double,
+        standing: RideStanding?,
     ): List<InsightLine> {
-        val out = ArrayList<InsightLine>(6)
-        pb(ride, allTimeMaxKmh)?.let { out += it }
-        longest(ride, monthLongestKm)?.let { out += it }
+        val out = ArrayList<InsightLine>(7)
+        if (standing != null) {
+            if (standing.allTimeTop) out += pbLine(ride)
+            if (standing.longestThisMonth) out += longestLine(ride)
+            // The all-time line already says more than the month one.
+            if (standing.fastestThisMonth && !standing.allTimeTop) out += fastestLine(ride)
+        } else {
+            pb(ride, allTimeMaxKmh)?.let { out += it }
+            longest(ride, monthLongestKm)?.let { out += it }
+        }
         cruise(ride)?.let { out += it }
         breaks(ride)?.let { out += it }
         milestone(ride)?.let { out += it }
@@ -113,22 +129,35 @@ object RideInsights {
     private fun pb(ride: RideInsightInput, allTimeMaxKmh: Int): InsightLine? {
         if (ride.maxSpeedKmh <= 0) return null
         if (ride.maxSpeedKmh < allTimeMaxKmh) return null
-        return InsightLine(
+        return pbLine(ride)
+    }
+
+    private fun pbLine(ride: RideInsightInput): InsightLine =
+        InsightLine(
             InsightKind.INSIGHT,
             "Personal best",
             "That's a new all-time top in this log: ${ride.maxSpeedKmh} km/h. Nothing we've saved was faster.",
         )
-    }
 
     private fun longest(ride: RideInsightInput, monthLongestKm: Double): InsightLine? {
         if (ride.km < 5) return null
         if (ride.km + 0.05 < monthLongestKm) return null
-        return InsightLine(
+        return longestLine(ride)
+    }
+
+    private fun longestLine(ride: RideInsightInput): InsightLine =
+        InsightLine(
             InsightKind.INSIGHT,
             "Longest this month",
             String.format("This is the furthest you've gone in a single ride this month (%.1f km).", ride.km),
         )
-    }
+
+    private fun fastestLine(ride: RideInsightInput): InsightLine =
+        InsightLine(
+            InsightKind.INSIGHT,
+            "Fastest this month",
+            "Your top speed on this ride, ${ride.maxSpeedKmh} km/h, is the highest of any ride this month.",
+        )
 
     private fun cruise(ride: RideInsightInput): InsightLine? {
         val h = ride.histogram ?: return null
