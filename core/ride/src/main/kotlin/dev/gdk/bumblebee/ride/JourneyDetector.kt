@@ -20,6 +20,8 @@ data class JourneyRide(
     val odoStartKm: Int?,
     val odoEndKm: Int?,
     val mergedIntoId: Long? = null,
+    /** The ride's own distance by [RideDistance], the rule every other screen uses. */
+    val km: Double? = null,
 )
 
 data class JourneySuggestion(
@@ -46,7 +48,7 @@ object JourneyDetector {
             val first = run.first()
             val last = run.last()
             val startOdo = first.odoStartKm ?: return
-            val km = (last.odoEndKm!! - startOdo).coerceAtLeast(0)
+            val km = totalKm(run, startOdo, last.odoEndKm!!)
             if (km < cfg.minTotalKm) return
             if (cfg.sameCalendarDay && dateIso(first.startTs, zone) != dateIso(last.startTs, zone)) return
             out += JourneySuggestion(
@@ -72,6 +74,17 @@ object JourneyDetector {
         }
         close()
         return out.sortedByDescending { it.startTs }
+    }
+
+    /**
+     * The journey's distance is the sum of its rides, each by [RideDistance] (the same figure
+     * the ride rows and month totals show), so the card always adds up to the rides it lists.
+     * Only when a ride has no distance of its own does it fall back to the odometer span.
+     */
+    internal fun totalKm(run: List<JourneyRide>, startOdo: Int, endOdo: Int): Int {
+        val each = run.map { it.km }
+        if (each.all { it != null }) return Math.round(each.sumOf { it!! }).toInt()
+        return (endOdo - startOdo).coerceAtLeast(0)
     }
 
     fun caption(suggestion: JourneySuggestion, zone: ZoneId = ZoneId.systemDefault()): String {

@@ -514,7 +514,7 @@ class RideCaptureRepository(private val db: BumblebeeDb) {
         val rides = db.rideDao().allNewestFirst()
             .filter { it.endTs != null && !it.isDemo }
             .map {
-                JourneyRide(it.id, it.startTs, it.endTs!!, it.odoStartKm, it.odoEndKm, it.mergedIntoId)
+                JourneyRide(it.id, it.startTs, it.endTs!!, it.odoStartKm, it.odoEndKm, it.mergedIntoId, km = it.distanceKm())
             }
         return JourneyDetector.detect(rides)
     }
