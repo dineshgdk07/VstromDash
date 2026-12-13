@@ -70,6 +70,8 @@ import dev.gdk.bumblebee.ride.Challenge
 import dev.gdk.bumblebee.ride.GpsFix
 import dev.gdk.bumblebee.ride.PersonalRecord
 import dev.gdk.bumblebee.ride.RideFact
+import dev.gdk.bumblebee.ride.Territory
+import dev.gdk.bumblebee.ride.TrackPlot
 import dev.gdk.bumblebee.ride.RideHistory
 import dev.gdk.bumblebee.ride.RidingDna
 import dev.gdk.bumblebee.ride.ShareMetrics
@@ -84,6 +86,8 @@ import dev.gdk.bumblebee.ui.ride.replay.MapLeg
 import dev.gdk.bumblebee.ui.ride.replay.RideMapCanvas
 import dev.gdk.bumblebee.ui.sharecard.DnaCard
 import dev.gdk.bumblebee.ui.sharecard.RidingDnaPainter
+import dev.gdk.bumblebee.ui.sharecard.TerritoryCard
+import dev.gdk.bumblebee.ui.sharecard.TerritoryPainter
 import dev.gdk.bumblebee.ui.theme.Danger
 import dev.gdk.bumblebee.ui.theme.Lime
 import dev.gdk.bumblebee.ui.theme.NumberMedium
@@ -299,6 +303,8 @@ private fun HeatGrid(year: Int, heat: Map<LocalDate, Double>, picked: LocalDate?
 fun TerritoryScreen(onBack: () -> Unit, onOpenRide: (Long) -> Unit) {
     val state by discoverModel().ui.collectAsStateWithLifecycle()
     val territory = state.territory
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     DiscoverPage("Your territory", onBack) {
         if (state.loaded && (territory == null || territory.cells.isEmpty())) {
             EmptyState(headline = "The map is all fog", subtitle = "Ride with GPS on and the roads you take clear it.", primaryLabel = "Back", onPrimary = onBack)
@@ -324,6 +330,11 @@ fun TerritoryScreen(onBack: () -> Unit, onOpenRide: (Long) -> Unit) {
             YearStat(String.format(Locale.US, "%,.0f km²", territory.areaKm2), "uncovered", Modifier.weight(1f))
             YearStat(territory.farthestKm?.let { String.format(Locale.US, "%,.0f km", it) } ?: "—", "farthest from home", Modifier.weight(1f))
         }
+        ChunkyButton(
+            text = "Share my territory",
+            onClick = { scope.launch { shareTerritory(context, tracks, territory, state.rides) } },
+            style = ChunkyStyle.Lime,
+        )
         val fresh = state.rides
             .filter { (territory.newCells[it.id] ?: 0) >= 4 }
             .sortedByDescending { it.startTs }
@@ -348,6 +359,36 @@ fun TerritoryScreen(onBack: () -> Unit, onOpenRide: (Long) -> Unit) {
             }
         }
     }
+}
+
+/**
+ * Every road ridden, as a poster. Each track loses its first and last 500 m first, the same
+ * rule as ride share cards, so home is not on it; no map tiles are drawn.
+ */
+private suspend fun shareTerritory(context: Context, tracks: List<List<GpsFix>>, territory: Territory, rides: List<RideFact>) {
+    val file = withContext(Dispatchers.Default) {
+        val card = TerritoryCard(
+            tracks = TrackPlot.forShare(tracks),
+            stats = listOf(
+                "Ground covered" to String.format(Locale.US, "%,.0f km²", territory.areaKm2),
+                "Farthest from home" to (territory.farthestKm?.let { String.format(Locale.US, "%,.0f km", it) } ?: "—"),
+                "Rides" to String.format(Locale.US, "%,d", rides.size),
+                "Kilometres" to String.format(Locale.US, "%,.0f", rides.sumOf { it.km }),
+            ),
+        )
+        val bmp = TerritoryPainter.paint(context, card)
+        val dir = File(context.cacheDir, "share").apply { mkdirs() }
+        File(dir, "territory.png").also { out -> FileOutputStream(out).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+    }
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.share", file)
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = "image/png"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_TEXT, String.format(Locale.US, "Every road I've ridden: %,.0f km² of ground covered.", territory.areaKm2))
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        clipData = ClipData.newRawUri("territory.png", uri)
+    }
+    context.startActivity(Intent.createChooser(send, "Share territory"))
 }
 
 /** A fog layer with every track wiped out of it, then the tracks drawn thin on top. */
