@@ -50,12 +50,31 @@ class VideoEncoder(private val out: File, val width: Int, val height: Int, priva
             format.setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel41)
             c.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         }
+        // If anything below fails, the encoder is freed before the 720p retry makes another,
+        // so a failed first try doesn't hold the phone's only hardware encoder.
+        var madeSurface: Surface? = null
+        var madeMuxer: MediaMuxer? = null
+        try {
+            madeSurface = c.createInputSurface()
+            c.start()
+            out.parentFile?.mkdirs()
+            madeMuxer = MediaMuxer(out.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        } catch (e: Throwable) {
+            runCatching { c.stop() }
+            runCatching { c.release() }
+            runCatching { madeSurface?.release() }
+            runCatching { madeMuxer?.release() }
+            throw e
+        }
         codec = c
-        inputSurface = codec.createInputSurface()
-        codec.start()
-        out.parentFile?.mkdirs()
-        muxer = MediaMuxer(out.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-        setUpEgl()
+        inputSurface = madeSurface!!
+        muxer = madeMuxer!!
+        try {
+            setUpEgl()
+        } catch (e: Throwable) {
+            release()
+            throw e
+        }
     }
 
     private fun setUpEgl() {
