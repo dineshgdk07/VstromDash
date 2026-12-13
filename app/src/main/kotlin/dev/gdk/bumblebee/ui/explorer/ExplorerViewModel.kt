@@ -64,6 +64,7 @@ data class ExplorerUiState(
     val monthMovingSec: Int = 0,
     val vsPrevious: String? = null,
     val longest: LongestRide? = null,
+    val fastest: FastestRide? = null,
     val tracks: Map<Long, List<GpsFix>> = emptyMap(),
     val monthDays: Int = 0,
     val detail: RideDetail? = null,
@@ -88,6 +89,13 @@ data class LongestRide(
     val label: String,
     val km: Double,
     val movingSec: Int,
+)
+
+data class FastestRide(
+    val id: Long,
+    val label: String,
+    val topKmh: Int,
+    val km: Double,
 )
 
 data class JourneyCard(
@@ -217,8 +225,13 @@ class ExplorerViewModel(application: Application) : AndroidViewModel(application
             val prevKm = all.filter { it.startTs in prevStart until monthStart }.sumOf { it.km() }
             val vsPrevious = vsPreviousCaption(monthKm, prevKm, prev)
             val dayLabel = DateTimeFormatter.ofPattern("d MMM").withZone(zone)
-            val longest = monthRides.maxByOrNull { it.km() }?.takeIf { it.km() > 0 }?.let { ride ->
-                LongestRide(ride.id, dayLabel.format(Instant.ofEpochMilli(ride.startTs)), ride.km(), ride.movingSec)
+            // Both month records come from MonthRecords, so they count the same rides the same way.
+            val monthRecords = monthRides.map { it.toRecord() }
+            val longest = MonthRecords.longestRide(monthRecords, monthStart, zone)?.let { ride ->
+                LongestRide(ride.id, dayLabel.format(Instant.ofEpochMilli(ride.startTs)), ride.km, ride.movingSec)
+            }
+            val fastest = MonthRecords.fastestRide(monthRecords, monthStart, zone)?.let { ride ->
+                FastestRide(ride.id, dayLabel.format(Instant.ofEpochMilli(ride.startTs)), ride.maxSpeedKmh, ride.km)
             }
             val tracks = monthRides.associate { ride ->
                 ride.id to TrackPlot.downsample(app.capture.trackForRide(ride.id), 32)
@@ -272,7 +285,7 @@ class ExplorerViewModel(application: Application) : AndroidViewModel(application
                     )
                 }
             Packed(
-                km, rows, day, monthKm, monthRideCount, monthMovingSec, vsPrevious, longest, tracks,
+                km, rows, day, monthKm, monthRideCount, monthMovingSec, vsPrevious, longest, fastest, tracks,
                 monthDays, weekday, tod, streak, wrapped, monthStory, monthTitle, routes, journeys,
             )
         }
@@ -287,6 +300,7 @@ class ExplorerViewModel(application: Application) : AndroidViewModel(application
             monthMovingSec = packed.monthMovingSec,
             vsPrevious = packed.vsPrevious,
             longest = packed.longest,
+            fastest = packed.fastest,
             tracks = packed.tracks,
             monthDays = packed.monthDays,
             weekdayKm = packed.weekdayKm,
@@ -339,10 +353,12 @@ class ExplorerViewModel(application: Application) : AndroidViewModel(application
         val rupeesPerKm = FuelEconomics.costStats(app.capture.fuelFills())?.rollingRupeesPerKm
         val finished = app.capture.finishedRides()
         // Judge "longest this month" against the month the ride was in, never against the ride alone.
+        val records = finished.map { it.toRecord() }
         val monthLongest = maxOf(
-            MonthRecords.longestKm(finished.map { it.toRecord() }, entity.startTs, ZoneId.systemDefault()),
+            MonthRecords.longestKm(records, entity.startTs, ZoneId.systemDefault()),
             entity.km(),
         )
+
         val extras = detailExtras(
             capture = app.capture,
             entity = entity,
@@ -355,7 +371,7 @@ class ExplorerViewModel(application: Application) : AndroidViewModel(application
         )
         return RideDetail(
             row = entity.toRow(pb, monthLongest),
-            insights = RideInsights.debrief(input, pb, monthLongest, track),
+            insights = RideInsights.debrief(input, pb, monthLongest, track, extras.standing),
             bands = bandShares(entity.speedHistogramJson),
             fuelBarsStart = entity.fuelBarsStart,
             fuelBarsEnd = entity.fuelBarsEnd,
@@ -420,6 +436,7 @@ private data class Packed(
     val monthMovingSec: Int,
     val vsPrevious: String?,
     val longest: LongestRide?,
+    val fastest: FastestRide?,
     val tracks: Map<Long, List<GpsFix>>,
     val monthDays: Int,
     val weekdayKm: List<Double>,

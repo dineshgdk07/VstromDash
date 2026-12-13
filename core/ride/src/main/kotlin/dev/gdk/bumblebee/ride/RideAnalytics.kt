@@ -151,19 +151,36 @@ object RideAnalytics {
      * How a ride compares with the rider's others: pace against all rides, length within its
      * month, and time against the same route's usual when it is a repeat.
      */
-    fun usual(ride: RideSummary, others: List<RideSummary>, routeMates: List<RideSummary>): List<String> {
+    fun usual(
+        ride: RideSummary,
+        others: List<RideSummary>,
+        routeMates: List<RideSummary>,
+        standing: RideStanding? = null,
+    ): List<String> {
         val out = ArrayList<String>()
         val rest = others.filter { it.id != ride.id && it.km >= 1.0 }
-        if (rest.size >= 4 && ride.avgKmh > 0) {
-            val slower = rest.count { it.avgKmh < ride.avgKmh }
-            val pct = (slower * 100.0 / rest.size).roundToInt()
+        val paced = rest.filter { it.avgKmh > 0 }
+        if (paced.size >= 4 && ride.avgKmh > 0) {
+            // Average moving pace, not top speed: the wording says so, so it is never read as a
+            // speed record next to "Fastest this month".
+            val slower = paced.count { it.avgKmh < ride.avgKmh }
+            val pct = (slower * 100.0 / paced.size).roundToInt()
             out += when {
-                pct >= 50 -> "Faster than $pct% of your rides"
-                else -> "A relaxed pace: slower than ${100 - pct}% of your rides"
+                pct >= 50 -> "Quicker average pace than $pct% of your rides"
+                else -> "A relaxed pace: slower on average than ${100 - pct}% of your rides"
+            }
+        }
+        if (standing != null) {
+            // The same rule as the "What stood out" lines, so the two cards always agree.
+            when {
+                standing.longestEver -> out += "Your longest ride ever"
+                standing.monthLengthRank == 1 -> out += "Longest ride this month"
+                standing.monthLengthRank == 2 -> out += "2nd longest this month"
+                standing.monthLengthRank == 3 -> out += "3rd longest this month"
             }
         }
         val month = (others + ride).distinctBy { it.id }.filter { it.monthKey == ride.monthKey }
-        if (month.size >= 2) {
+        if (standing == null && month.size >= 2) {
             val rank = month.sortedByDescending { it.km }.indexOfFirst { it.id == ride.id } + 1
             when {
                 rest.isNotEmpty() && ride.km > rest.maxOf { it.km } -> out += "Your longest ride ever"

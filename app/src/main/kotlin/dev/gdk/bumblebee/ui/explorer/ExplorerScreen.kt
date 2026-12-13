@@ -386,6 +386,7 @@ private enum class PatternKind(val title: String) {
     TIME("Time of day"),
     ROUTES("Repeat routes"),
     LONGEST("Longest ride"),
+    FASTEST("Fastest ride"),
 }
 
 /** The month's recap leads; the patterns follow. */
@@ -396,6 +397,7 @@ private fun patternPages(state: ExplorerUiState): List<PatternKind> = buildList 
     if (state.timeOfDayKm.any { it > 0.0 }) add(PatternKind.TIME)
     if (state.routes.isNotEmpty()) add(PatternKind.ROUTES)
     if (state.longest != null) add(PatternKind.LONGEST)
+    if (state.fastest != null) add(PatternKind.FASTEST)
 }
 
 @Composable
@@ -426,6 +428,7 @@ private fun PatternBody(kind: PatternKind, state: ExplorerUiState) {
         PatternKind.TIME -> KmBars(listOf("AM", "PM", "Eve", "Night"), state.timeOfDayKm)
         PatternKind.ROUTES -> RouteLines(state)
         PatternKind.LONGEST -> LongestLine(state.longest)
+        PatternKind.FASTEST -> FastestLine(state.fastest)
         PatternKind.RECAP -> MonthRecap(state)
         PatternKind.MONTHS -> MonthBars(state)
     }
@@ -614,6 +617,17 @@ private fun LongestLine(ride: LongestRide?) {
     Text(ride.label, style = MaterialTheme.typography.bodyMedium, color = OnBlock)
     Text(
         "${formatKm(ride.km)} · ${formatClock(ride.movingSec)} moving",
+        style = MaterialTheme.typography.bodyMedium,
+        color = OnBlock,
+    )
+}
+
+@Composable
+private fun FastestLine(ride: FastestRide?) {
+    if (ride == null) return
+    Text(ride.label, style = MaterialTheme.typography.bodyMedium, color = OnBlock)
+    Text(
+        "${ride.topKmh} km/h top · ${formatKm(ride.km)}",
         style = MaterialTheme.typography.bodyMedium,
         color = OnBlock,
     )

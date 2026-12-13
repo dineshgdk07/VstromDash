@@ -2,6 +2,9 @@ package dev.gdk.bumblebee.ui.ride
 
 import dev.gdk.bumblebee.data.local.toRecord
 import dev.gdk.bumblebee.ride.MonthRecords
+import dev.gdk.bumblebee.ride.RideRecord
+import dev.gdk.bumblebee.ride.RideRecords
+import dev.gdk.bumblebee.ride.RideStanding
 import dev.gdk.bumblebee.ride.distanceKm
 import dev.gdk.bumblebee.data.local.distanceKm
 import android.app.Application
@@ -376,14 +379,15 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
             cachedRides.filter { it.startTs >= monthStart }.maxOfOrNull { it.km() } ?: 0.0,
             liveKm,
         )
+
         if (live != null && !paused) refreshLiveExtras(now) else ghostRideId = null
         val pb = maxOf(cachedPb, live?.maxSpeedKmh ?: 0)
         val rows = cachedRides.map { it.toRow(pb, monthLongest) }
         val last = cachedRides.firstOrNull()
         // A live ride is in this month; the last finished ride is judged against its own month.
         val headline = when {
-            live != null -> RideInsights.headline(live.toInsight(now), pb, monthLongest)
-            last != null -> RideInsights.headline(last.toInsight(), pb, monthLongestFor(last))
+            live != null -> RideInsights.headline(live.toInsight(now), pb, monthLongest, liveStanding(live, liveKm))
+            last != null -> RideInsights.headline(last.toInsight(), pb, monthLongestFor(last), standingFor(last))
             else -> null
         }
         val detail = openRideId?.let { id ->
@@ -425,6 +429,18 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
     private fun monthLongestFor(ride: RideEntity): Double = maxOf(
         MonthRecords.longestKm(cachedRides.map { it.toRecord() }, ride.startTs, ZoneId.systemDefault()),
         ride.km(),
+    )
+
+    /** Where [ride] stands among the finished rides: the same rule the ride detail uses. */
+    private fun standingFor(ride: RideEntity): RideStanding =
+        if (ride.isDemo) RideStanding.NONE
+        else RideRecords.standing(ride.toRecord(), cachedRides.map { it.toRecord() }, ZoneId.systemDefault())
+
+    /** The live ride, judged as if it ended now. */
+    private fun liveStanding(live: RideAggregates, km: Double): RideStanding = RideRecords.standing(
+        RideRecord(id = Long.MIN_VALUE, startTs = live.startTs, km = km, maxSpeedKmh = live.maxSpeedKmh),
+        cachedRides.map { it.toRecord() },
+        ZoneId.systemDefault(),
     )
 
     private suspend fun buildDetail(entity: RideEntity, pb: Int, monthLongest: Double): RideDetail {
@@ -477,7 +493,7 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
         )
         return RideDetail(
             row = entity.toRow(pb, monthLongest),
-            insights = RideInsights.debrief(input, pb, monthLongest, plots.track),
+            insights = RideInsights.debrief(input, pb, monthLongest, plots.track, extras.standing),
             bands = bandShares(entity.speedHistogramJson),
             fuelBarsStart = entity.fuelBarsStart,
             fuelBarsEnd = entity.fuelBarsEnd,

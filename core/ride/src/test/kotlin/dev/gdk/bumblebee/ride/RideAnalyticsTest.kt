@@ -78,7 +78,7 @@ class RideAnalyticsTest {
         val mates = listOf(summary(7, 40.0, 40.0, moving = 3_120), summary(8, 40.0, 40.0, moving = 3_240))
         assertEquals(
             listOf(
-                "Faster than 80% of your rides",
+                "Quicker average pace than 80% of your rides",
                 "2nd longest this month",
                 "5 min quicker than your usual on this route (3 runs)",
             ),
