@@ -20,16 +20,20 @@ import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -59,22 +63,17 @@ import dev.gdk.bumblebee.ui.ride.formatClock
 import dev.gdk.bumblebee.ui.ride.formatKm
 import dev.gdk.bumblebee.ui.sharecard.ShareCardGallery
 import dev.gdk.bumblebee.ui.sharecard.ShareCardPainter
-import dev.gdk.bumblebee.ui.theme.BlockCoral
-import dev.gdk.bumblebee.ui.theme.BlockLavender
-import dev.gdk.bumblebee.ui.theme.BlockMint
-import dev.gdk.bumblebee.ui.theme.BlockYellow
 import dev.gdk.bumblebee.ui.theme.BumblebeeTheme
 import dev.gdk.bumblebee.ui.theme.Canvas
 import dev.gdk.bumblebee.ui.theme.NumberLarge
-import dev.gdk.bumblebee.ui.theme.OnBlock
+import dev.gdk.bumblebee.ui.theme.Lime
+import dev.gdk.bumblebee.ui.theme.Surface as CardSurface
 import dev.gdk.bumblebee.ui.theme.ShapeLg
 import dev.gdk.bumblebee.ui.theme.TextPrimary
 import dev.gdk.bumblebee.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-private val pageColors = listOf(BlockLavender, BlockCoral, BlockYellow, BlockMint)
 
 @Composable
 fun RecapScreen(period: RecapPeriod, onBack: () -> Unit) {
@@ -94,6 +93,9 @@ fun RecapScreen(period: RecapPeriod, onBack: () -> Unit) {
 
 @Composable
 private fun RecapBody(state: RecapUi, onBack: () -> Unit) {
+    // Bumped by the Share button; the pager answers by moving to the share card.
+    var shareNonce by remember { mutableIntStateOf(0) }
+    val canShare = state.loaded && state.pages.lastOrNull() is RecapPage.Share
     Column(
         Modifier
             .fillMaxSize()
@@ -105,6 +107,14 @@ private fun RecapBody(state: RecapUi, onBack: () -> Unit) {
                 onClick = onBack,
                 contentDescription = "Back",
             )
+            Spacer(Modifier.weight(1f))
+            if (canShare) {
+                ChunkyIconButton(
+                    icon = Icons.Rounded.Share,
+                    onClick = { shareNonce++ },
+                    contentDescription = "Share ${state.period.label} recap",
+                )
+            }
         }
         when {
             !state.loaded -> Unit
@@ -114,14 +124,17 @@ private fun RecapBody(state: RecapUi, onBack: () -> Unit) {
                 primaryLabel = "Back",
                 onPrimary = onBack,
             )
-            else -> RecapPager(state)
+            else -> RecapPager(state, shareNonce)
         }
     }
 }
 
 @Composable
-private fun ColumnScope.RecapPager(state: RecapUi) {
+private fun ColumnScope.RecapPager(state: RecapUi, shareNonce: Int) {
     val pagerState = rememberPagerState { state.pages.size }
+    LaunchedEffect(shareNonce) {
+        if (shareNonce > 0) pagerState.animateScrollToPage(state.pages.lastIndex)
+    }
     VerticalPager(
         state = pagerState,
         modifier = Modifier.weight(1f).padding(top = 12.dp),
@@ -136,7 +149,6 @@ private fun ColumnScope.RecapPager(state: RecapUi) {
                 label = state.period.label,
                 position = "${index + 1} / ${state.pages.size}",
                 more = index < state.pages.lastIndex,
-                color = pageColors[index % pageColors.size],
             )
         }
     }
@@ -196,23 +208,24 @@ private fun factFor(page: RecapPage): RecapFact = when (page) {
 }
 
 @Composable
-private fun FactPage(fact: RecapFact, label: String, position: String, more: Boolean, color: Color) {
+private fun FactPage(fact: RecapFact, label: String, position: String, more: Boolean) {
+    // The same dark card and accent as the Cockpit: accent title, light figures.
     Column(
         Modifier
             .fillMaxSize()
-            .background(color, ShapeLg)
+            .background(CardSurface, ShapeLg)
             .padding(24.dp),
     ) {
-        Text(label, style = MaterialTheme.typography.labelLarge, color = OnBlock.copy(alpha = 0.7f))
-        Text(fact.title.uppercase(), style = MaterialTheme.typography.headlineMedium, color = OnBlock)
+        Text(label, style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+        Text(fact.title.uppercase(), style = MaterialTheme.typography.headlineMedium, color = Lime)
         Spacer(Modifier.weight(1f))
-        Text(fact.number, style = giantNumber(fact.number), color = OnBlock, maxLines = 1)
-        fact.unit?.let { Text(it, style = MaterialTheme.typography.titleLarge, color = OnBlock) }
+        Text(fact.number, style = giantNumber(fact.number), color = TextPrimary, maxLines = 1)
+        fact.unit?.let { Text(it, style = MaterialTheme.typography.titleLarge, color = TextSecondary) }
         fact.lines.forEachIndexed { i, line ->
             Text(
                 line,
                 style = MaterialTheme.typography.bodyLarge,
-                color = OnBlock,
+                color = TextPrimary,
                 modifier = Modifier.padding(top = if (i == 0) 16.dp else 4.dp),
             )
         }
@@ -220,10 +233,10 @@ private fun FactPage(fact: RecapFact, label: String, position: String, more: Boo
         Spacer(Modifier.weight(1f))
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (more) {
-                Text("Swipe up", style = MaterialTheme.typography.labelLarge, color = OnBlock.copy(alpha = 0.7f))
+                Text("Swipe up", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
             }
             Spacer(Modifier.weight(1f))
-            Text(position, style = MaterialTheme.typography.labelLarge, color = OnBlock.copy(alpha = 0.7f))
+            Text(position, style = MaterialTheme.typography.labelLarge, color = TextSecondary)
         }
     }
 }
@@ -256,7 +269,7 @@ private fun TrackSketch(track: List<GpsFix>) {
         }
         drawPath(
             path,
-            OnBlock,
+            Lime,
             style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
         )
     }
