@@ -35,9 +35,18 @@ fun writeSnapshot(
             zip.write(bytes)
             zip.closeEntry()
         }
+        val counts = linkedMapOf<String, Int>()
         for (section in SnapshotSections.ORDER) {
             progress.report("Packing ${SECTION_WORDS[section] ?: section}", done, total)
-            put("$section.json", sectionJson(section, bundle).toByteArray(Charsets.UTF_8))
+            val name = "$section.json"
+            if (!seen.add(name)) error("duplicate section $name")
+            zip.putNextEntry(ZipEntry(name))
+            // Written row by row: a pack with a year of 1 Hz rides would not fit in memory as one string.
+            val sink = DigestStream(zip, digest)
+            val writer = sink.bufferedWriter(Charsets.UTF_8)
+            counts[section] = writeSection(section, bundle, writer)
+            writer.flush()
+            zip.closeEntry()
             done++
         }
         progress.report("Packing settings", done, total)
@@ -51,7 +60,7 @@ fun writeSnapshot(
         }
         progress.report("Finishing", done, total)
         val sha = digest.digest().joinToString("") { "%02x".format(it) }
-        val counts = sectionCounts(bundle) + (SnapshotSections.PREFS to 1)
+        counts[SnapshotSections.PREFS] = 1
         val manifest = JSONObject()
             .put("magic", SnapshotFormat.MAGIC)
             .put("format", SnapshotFormat.FORMAT)
@@ -67,9 +76,10 @@ fun writeSnapshot(
 }
 
 /**
- * Reads a snapshot. With [spoolDir], document scans are written there as they're read rather than
- * kept in memory, so a pack with many scans can't run the phone out of memory; the caller clears
- * the folder once the import is done or abandoned.
+ * Reads a snapshot. With [spoolDir], document scans and the telemetry and track sections are
+ * written there as they're read rather than kept in memory, so a pack with many scans or a year of
+ * rides can't run the phone out of memory; those rows then come through [SnapshotBundle.heavy].
+ * The caller clears the folder once the import is done or abandoned.
  */
 fun readSnapshot(
     input: InputStream,
@@ -79,6 +89,7 @@ fun readSnapshot(
 ): SnapshotRead {
     val entries = linkedMapOf<String, ByteArray>()
     val spooled = linkedMapOf<String, File>()
+    val spooledSections = linkedMapOf<String, File>()
     var used = 0L
     try {
         ZipInputStream(input).use { zip ->
@@ -89,7 +100,14 @@ fun readSnapshot(
                     return SnapshotRead.Rejected("This file is not a Bumblebee snapshot.", listOf(name))
                 }
                 progress.report("Reading ${name.removePrefix("files/")}", used, -1)
-                if (spoolDir != null && name.startsWith("files/")) {
+                if (spoolDir != null && name in STREAMED_ENTRIES) {
+                    spoolDir.mkdirs()
+                    val file = File(spoolDir, "section-$name")
+                    val size = file.outputStream().use { copyAtMost(zip, it, maxUncompressedBytes - used) }
+                        ?: return SnapshotRead.Rejected("This snapshot is too large to import.", listOf(name))
+                    used += size
+                    spooledSections[name] = file
+                } else if (spoolDir != null && name.startsWith("files/")) {
                     spoolDir.mkdirs()
                     val file = File(spoolDir, "scan-${spooled.size}")
                     val size = file.outputStream().use { copyAtMost(zip, it, maxUncompressedBytes - used) }
@@ -110,25 +128,30 @@ fun readSnapshot(
     }
     val fileNames = (entries.keys.filter { it.startsWith("files/") } + spooled.keys).toSortedSet()
     val required = SnapshotSections.ORDER.map { "$it.json" } + "prefs.json" + "manifest.json"
-    val missing = required.filter { it !in entries }
+    val missing = required.filter { it !in entries && it !in spooledSections }
     if (missing.isNotEmpty()) {
         return SnapshotRead.Rejected("This file is not a Bumblebee snapshot.", missing)
     }
     progress.report("Checking the checksum", 0, 1)
     val digest = MessageDigest.getInstance("SHA-256")
-    SnapshotSections.ORDER.forEach { digest.update(entries.getValue("$it.json")) }
+    fun digestFile(file: File) = file.inputStream().use { s ->
+        val buf = ByteArray(64 * 1024)
+        while (true) {
+            val n = s.read(buf)
+            if (n < 0) break
+            digest.update(buf, 0, n)
+        }
+    }
+    SnapshotSections.ORDER.forEach { section ->
+        val name = "$section.json"
+        val inMemory = entries[name]
+        if (inMemory != null) digest.update(inMemory) else digestFile(spooledSections.getValue(name))
+    }
     digest.update(entries.getValue("prefs.json"))
     entries["settings.json"]?.let { digest.update(it) }
     for (name in fileNames) {
         val inMemory = entries[name]
-        if (inMemory != null) digest.update(inMemory) else spooled.getValue(name).inputStream().use { s ->
-            val buf = ByteArray(64 * 1024)
-            while (true) {
-                val n = s.read(buf)
-                if (n < 0) break
-                digest.update(buf, 0, n)
-            }
-        }
+        if (inMemory != null) digest.update(inMemory) else digestFile(spooled.getValue(name))
     }
     val sha = digest.digest().joinToString("") { "%02x".format(it) }
     val manifestJson = JSONObject(String(entries.getValue("manifest.json"), Charsets.UTF_8))
@@ -147,12 +170,16 @@ fun readSnapshot(
         return SnapshotRead.Rejected("The file is damaged. The checksum does not match.", emptyList())
     }
     progress.report("Checking counts and version", 0, 1)
-    val actual = sectionCountsFrom(entries) + (SnapshotSections.PREFS to 1)
+    val actual = try {
+        sectionCountsFrom(entries, spooledSections) + (SnapshotSections.PREFS to 1)
+    } catch (error: Exception) {
+        return SnapshotRead.Rejected("This file is not a Bumblebee snapshot.", listOf(error.message ?: "rows"))
+    }
     when (val verdict = inspectManifest(manifest, sha, actual)) {
         is SnapshotVerdict.Rejected -> return SnapshotRead.Rejected(verdict.message, verdict.log)
         SnapshotVerdict.Ok -> Unit
     }
-    val bundle = parseBundle(entries).let { b ->
+    val bundle = parseBundle(entries, spooledSections).let { b ->
         b.copy(files = b.files + spooled.map { (name, file) -> SnapshotFile.lazy(name.removePrefix("files/")) { file.readBytes() } })
     }
     val named = fileNames
@@ -204,43 +231,168 @@ private fun allowedZipName(name: String): Boolean {
     return name.startsWith("files/") && name.removePrefix("files/").isNotEmpty()
 }
 
-private fun sectionCounts(bundle: SnapshotBundle): Map<String, Int> = mapOf(
-    SnapshotSections.RIDES to bundle.rides.size,
-    SnapshotSections.SEGMENTS to bundle.segments.size,
-    SnapshotSections.TELEMETRY to bundle.telemetry.size,
-    SnapshotSections.TRACKS to bundle.tracks.size,
-    SnapshotSections.FUEL to bundle.fuel.size,
-    SnapshotSections.ROLLUPS to bundle.rollups.size,
-    SnapshotSections.CALIBRATION to bundle.calibration.size,
-    SnapshotSections.SERVICE to bundle.services.size,
-    SnapshotSections.DOCUMENTS to bundle.documents.size,
-    SnapshotSections.PLANS to bundle.plans.size,
-)
-
-private fun sectionCountsFrom(entries: Map<String, ByteArray>): Map<String, Int> =
-    SnapshotSections.ORDER.associateWith { section ->
-        JSONArray(String(entries.getValue("$section.json"), Charsets.UTF_8)).length()
+/** Passes bytes on to the zip and the checksum; closing it leaves the zip open. */
+private class DigestStream(private val out: OutputStream, private val digest: MessageDigest) : OutputStream() {
+    override fun write(b: Int) {
+        out.write(b)
+        digest.update(b.toByte())
     }
 
-private fun sectionJson(section: String, bundle: SnapshotBundle): String {
-    val array = JSONArray()
-    when (section) {
-        SnapshotSections.RIDES -> bundle.rides.forEach { array.put(it.toJson()) }
-        SnapshotSections.SEGMENTS -> bundle.segments.forEach { array.put(it.toJson()) }
-        SnapshotSections.TELEMETRY -> bundle.telemetry.forEach { array.put(it.toJson()) }
-        SnapshotSections.TRACKS -> bundle.tracks.forEach { array.put(it.toJson()) }
-        SnapshotSections.FUEL -> bundle.fuel.forEach { array.put(it.toJson()) }
-        SnapshotSections.ROLLUPS -> bundle.rollups.forEach { array.put(it.toJson()) }
-        SnapshotSections.CALIBRATION -> bundle.calibration.forEach { array.put(it.toJson()) }
-        SnapshotSections.SERVICE -> bundle.services.forEach { array.put(it.toJson()) }
-        SnapshotSections.DOCUMENTS -> bundle.documents.forEach { array.put(it.toJson()) }
-        SnapshotSections.PLANS -> bundle.plans.forEach { array.put(it.toJson()) }
+    override fun write(b: ByteArray, off: Int, len: Int) {
+        out.write(b, off, len)
+        digest.update(b, off, len)
     }
-    return array.toString()
+
+    override fun flush() = out.flush()
+
+    override fun close() = flush()
 }
 
-private fun parseBundle(entries: Map<String, ByteArray>): SnapshotBundle {
-    fun array(section: String) = JSONArray(String(entries.getValue("$section.json"), Charsets.UTF_8))
+/** Writes one section as a JSON array, a row at a time, and returns how many rows went in. */
+private fun writeSection(section: String, bundle: SnapshotBundle, out: java.io.Writer): Int {
+    var count = 0
+    out.write("[")
+    fun <T> rows(items: Iterator<T>, json: (T) -> JSONObject) {
+        for (item in items) {
+            if (count > 0) out.write(",")
+            out.write(json(item).toString())
+            count++
+        }
+    }
+    when (section) {
+        SnapshotSections.RIDES -> rows(bundle.rides.iterator()) { it.toJson() }
+        SnapshotSections.SEGMENTS -> rows(bundle.segments.iterator()) { it.toJson() }
+        SnapshotSections.TELEMETRY -> bundle.telemetryRows().use { rows(it) { row -> row.toJson() } }
+        SnapshotSections.TRACKS -> bundle.trackRows().use { rows(it) { row -> row.toJson() } }
+        SnapshotSections.FUEL -> rows(bundle.fuel.iterator()) { it.toJson() }
+        SnapshotSections.ROLLUPS -> rows(bundle.rollups.iterator()) { it.toJson() }
+        SnapshotSections.CALIBRATION -> rows(bundle.calibration.iterator()) { it.toJson() }
+        SnapshotSections.SERVICE -> rows(bundle.services.iterator()) { it.toJson() }
+        SnapshotSections.DOCUMENTS -> rows(bundle.documents.iterator()) { it.toJson() }
+        SnapshotSections.PLANS -> rows(bundle.plans.iterator()) { it.toJson() }
+    }
+    out.write("]")
+    return count
+}
+
+/** Sections big enough to be spooled to disk and read back a row at a time. */
+private val STREAMED_ENTRIES = setOf("${SnapshotSections.TELEMETRY}.json", "${SnapshotSections.TRACKS}.json")
+
+/**
+ * Counts each section's rows. A spooled section is read through once, every row decoded, so a
+ * broken row is caught here rather than halfway through bringing the pack in.
+ */
+private fun sectionCountsFrom(entries: Map<String, ByteArray>, spooled: Map<String, File>): Map<String, Int> =
+    SnapshotSections.ORDER.associateWith { section ->
+        val name = "$section.json"
+        val file = spooled[name]
+        when {
+            file == null -> JSONArray(String(entries.getValue(name), Charsets.UTF_8)).length()
+            section == SnapshotSections.TELEMETRY -> countRows(JsonArrayCursor(file) { it.toTelemetry() })
+            else -> countRows(JsonArrayCursor(file) { it.toTrack() })
+        }
+    }
+
+private fun countRows(cursor: RowCursor<*>): Int = cursor.use {
+    var n = 0
+    while (it.hasNext()) {
+        it.next()
+        n++
+    }
+    n
+}
+
+/** Spooled telemetry and track sections, decoded a row at a time each time they're read. */
+private class SpooledRows(private val telemetryFile: File, private val tracksFile: File) : HeavyRows {
+    override fun telemetry(): RowCursor<SnapshotTelemetry> = JsonArrayCursor(telemetryFile) { it.toTelemetry() }
+    override fun tracks(): RowCursor<SnapshotTrack> = JsonArrayCursor(tracksFile) { it.toTrack() }
+}
+
+/**
+ * Reads a file holding one JSON array of objects, one element at a time. Only the current
+ * element is held, as text, while it's decoded.
+ */
+internal class JsonArrayCursor<T>(file: File, private val decode: (JSONObject) -> T) : RowCursor<T> {
+    private val reader = file.bufferedReader(Charsets.UTF_8)
+    private var started = false
+    private var finished = false
+    private var pending: String? = null
+
+    override fun hasNext(): Boolean {
+        if (pending == null && !finished) pending = nextElement()
+        return pending != null
+    }
+
+    override fun next(): T {
+        if (!hasNext()) throw NoSuchElementException()
+        val text = pending!!
+        pending = null
+        return decode(JSONObject(text))
+    }
+
+    override fun close() = reader.close()
+
+    private fun read(): Int = reader.read()
+
+    private fun nonBlank(): Int {
+        while (true) {
+            val c = read()
+            if (c < 0 || !Character.isWhitespace(c)) return c
+        }
+    }
+
+    private fun nextElement(): String? {
+        if (!started) {
+            started = true
+            if (nonBlank() != '['.code) error("a row section is not a list")
+            val first = nonBlank()
+            if (first == ']'.code) return end()
+            return element(first)
+        }
+        return when (nonBlank()) {
+            ','.code -> element(nonBlank())
+            ']'.code -> end()
+            else -> error("a row section is broken")
+        }
+    }
+
+    private fun end(): String? {
+        finished = true
+        if (nonBlank() >= 0) error("a row section has text after its end")
+        return null
+    }
+
+    /** One object, from its opening brace to the matching closing one. */
+    private fun element(first: Int): String {
+        if (first != '{'.code) error("a row is not an object")
+        val text = StringBuilder().append('{')
+        var depth = 1
+        var inString = false
+        var escaped = false
+        while (depth > 0) {
+            val c = read()
+            if (c < 0) error("a row section ends partway through a row")
+            val ch = c.toChar()
+            text.append(ch)
+            when {
+                escaped -> escaped = false
+                inString && ch == '\\' -> escaped = true
+                ch == '"' -> inString = !inString
+                inString -> Unit
+                ch == '{' || ch == '[' -> depth++
+                ch == '}' || ch == ']' -> depth--
+            }
+        }
+        return text.toString()
+    }
+}
+
+private fun parseBundle(entries: Map<String, ByteArray>, spooled: Map<String, File>): SnapshotBundle {
+    fun array(section: String) = entries["$section.json"]
+        ?.let { JSONArray(String(it, Charsets.UTF_8)) }
+        ?: JSONArray()
+    val telemetryFile = spooled["${SnapshotSections.TELEMETRY}.json"]
+    val tracksFile = spooled["${SnapshotSections.TRACKS}.json"]
     val files = entries.filterKeys { it.startsWith("files/") }.map { (name, bytes) ->
         SnapshotFile(name.removePrefix("files/"), bytes)
     }
@@ -258,6 +410,7 @@ private fun parseBundle(entries: Map<String, ByteArray>): SnapshotBundle {
         prefs = JSONObject(String(entries.getValue("prefs.json"), Charsets.UTF_8)).toPrefs(),
         files = files,
         settings = entries["settings.json"]?.let { JSONObject(String(it, Charsets.UTF_8)).toSettings() } ?: SnapshotSettings(),
+        heavy = if (telemetryFile != null && tracksFile != null) SpooledRows(telemetryFile, tracksFile) else null,
     )
 }
 

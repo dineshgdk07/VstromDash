@@ -12,6 +12,7 @@ import dev.gdk.bumblebee.snapshot.SnapshotWidget
 import dev.gdk.bumblebee.snapshot.packIssues
 import dev.gdk.bumblebee.snapshot.planApply
 import dev.gdk.bumblebee.snapshot.readSnapshot
+import dev.gdk.bumblebee.snapshot.withoutRides
 import dev.gdk.bumblebee.snapshot.writeSnapshot
 import java.io.FilterOutputStream
 import java.io.InputStream
@@ -107,7 +108,7 @@ class TransferRepository(
             is SnapshotRead.Rejected -> BringIn.Failed(read.message, read.log)
             is SnapshotRead.Ready -> {
                 events.step("Comparing with what's on this phone", null)
-                val here = archive.capture().bundle.copy(prefs = prefs.toSnapshotPrefs(widget.read()))
+                val here = archive.capture(withRows = false).bundle.copy(prefs = prefs.toSnapshotPrefs(widget.read()))
                 val plan = planApply(read.bundle, here, overwriteClashes = false)
                 if (plan.clashes.isEmpty()) BringIn.Ready(read.bundle) else BringIn.Held(read.bundle, plan.clashes)
             }
@@ -115,7 +116,7 @@ class TransferRepository(
     }
 
     override suspend fun commit(bundle: SnapshotBundle, overwriteClashes: Boolean, events: TransferEvents): List<String> {
-        val here = archive.capture().bundle.copy(prefs = prefs.toSnapshotPrefs(widget.read()))
+        val here = archive.capture(withRows = false).bundle.copy(prefs = prefs.toSnapshotPrefs(widget.read()))
         val plan = planApply(bundle, here, overwriteClashes)
         val steps = 9f
         var n = 0
@@ -172,6 +173,7 @@ class TransferRepository(
                 segments = b.segments.filter { it.rideId !in open },
                 telemetry = b.telemetry.filter { it.rideId !in open },
                 tracks = b.tracks.filter { it.rideId !in open },
+                heavy = b.heavy?.withoutRides(open),
                 fuel = b.fuel.map { f -> if (f.rideId?.let { it in open } == true) f.copy(rideId = null) else f },
             )
         }

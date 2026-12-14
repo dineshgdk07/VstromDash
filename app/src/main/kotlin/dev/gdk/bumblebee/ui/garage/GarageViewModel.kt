@@ -18,6 +18,8 @@ import java.time.LocalDate
 data class GarageUiState(
     val connection: ConnectionState = ConnectionState.Idle,
     val bikeMac: String? = null,
+    /** "Last backup 9 days ago", or that there is none yet, for the Transfer row. */
+    val backupLine: String? = null,
     val odometerKm: Int? = null,
     val tripAKm: Double? = null,
     val tripBKm: Double? = null,
@@ -75,6 +77,7 @@ class GarageViewModel(application: Application) : AndroidViewModel(application) 
             val stored = if (odo == null) withContext(Dispatchers.IO) { app.capture.latestKnownOdometerKm() } else null
             val snap = reloadGarage(app, fuel, odo ?: stored)
             val now = System.currentTimeMillis()
+            val backupAt = dev.gdk.bumblebee.transfer.BackupPrefs(app).lastBackupMs
             val extras = if (full || now - extrasAt > 60_000 || _ui.value.extras == null) {
                 extrasAt = now
                 loadGarageExtras(app, odo ?: stored)
@@ -84,6 +87,7 @@ class GarageViewModel(application: Application) : AndroidViewModel(application) 
             _ui.update {
                 it.copy(
                     storedOdometerKm = stored,
+                    backupLine = dev.gdk.bumblebee.snapshot.BackupNudge.line(backupAt, now, java.time.ZoneId.systemDefault()),
                     nextService = nextService(snap.plans, odo ?: stored),
                     bikeMac = app.prefs.bikeMac,
                     tankKmPerL = snap.tankKmPerL,

@@ -1,9 +1,12 @@
 package dev.gdk.bumblebee.data.local
 
+import android.database.Cursor
 import androidx.room.withTransaction
 import dev.gdk.bumblebee.snapshot.ApplyPlan
+import dev.gdk.bumblebee.snapshot.HeavyRows
 import dev.gdk.bumblebee.snapshot.ParentDecision
 import dev.gdk.bumblebee.snapshot.RowAction
+import dev.gdk.bumblebee.snapshot.RowCursor
 import dev.gdk.bumblebee.snapshot.SnapshotBundle
 import dev.gdk.bumblebee.snapshot.SnapshotCalibration
 import dev.gdk.bumblebee.snapshot.SnapshotDocument
@@ -21,6 +24,8 @@ import dev.gdk.bumblebee.snapshot.SnapshotTrack
 import dev.gdk.bumblebee.snapshot.SnapshotWidget
 import dev.gdk.bumblebee.snapshot.planApply
 import dev.gdk.bumblebee.snapshot.rideKey
+import dev.gdk.bumblebee.snapshot.telemetryRows
+import dev.gdk.bumblebee.snapshot.trackRows
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -37,7 +42,12 @@ class SnapshotArchive(
 ) {
     fun schemaVersion(): Int = db.openHelper.readableDatabase.version
 
-    suspend fun capture(): Capture {
+    /**
+     * Everything on this phone that goes in a pack. Telemetry and track points aren't loaded:
+     * with [withRows] they're read from the database a row at a time as the pack is written, and
+     * without it (for comparing a pack with this phone) they're left out.
+     */
+    suspend fun capture(withRows: Boolean = true): Capture {
         val missing = mutableListOf<String>()
         val files = mutableListOf<SnapshotFile>()
         val documents = db.documentDao().all().map { doc ->
@@ -50,14 +60,10 @@ class SnapshotArchive(
         }
         val rides = db.rideDao().allNewestFirst().map { it.toSnapshot() }
         val segments = rides.flatMap { ride -> db.segmentDao().forRide(ride.id).map { it.toSnapshot() } }
-        val telemetry = rides.flatMap { ride -> db.telemetryDao().forRide(ride.id).map { it.toSnapshot() } }
-        val tracks = rides.flatMap { ride -> db.trackDao().forRide(ride.id).map { it.toSnapshot() } }
         return Capture(
             bundle = SnapshotBundle(
                 rides = rides,
                 segments = segments,
-                telemetry = telemetry,
-                tracks = tracks,
                 fuel = db.fuelDao().allChronological().map { it.toSnapshot() },
                 rollups = db.rollupDao().all().map { it.toSnapshot() },
                 calibration = db.calibrationDao().all().map { it.toSnapshot() },
@@ -66,6 +72,7 @@ class SnapshotArchive(
                 plans = db.planDao().all().map { it.toSnapshot() },
                 prefs = defaultPrefs(),
                 files = files,
+                heavy = if (withRows) DatabaseRows(db) else null,
             ),
             missingFiles = missing,
         )
@@ -79,7 +86,7 @@ class SnapshotArchive(
         if (!garageRoot.isDirectory) garageRoot.mkdirs()
         if (!garageRoot.isDirectory) throw IOException("garage root is not a directory")
         onStep("Comparing with what's on this phone")
-        val here = capture().bundle
+        val here = capture(withRows = false).bundle
         val plan = planApply(bundle, here, overwriteClashes)
         val session = File(garageRoot.parentFile, "snapshot-stage/${UUID.randomUUID()}")
         session.mkdirs()
@@ -175,16 +182,33 @@ class SnapshotArchive(
             val rideId = rideIds[segment.rideId] ?: continue
             db.segmentDao().insert(segment.toEntity(rideId))
         }
-        for (sample in bundle.telemetry) {
-            if (actions[sample.rideId]?.action == RowAction.KEEP) continue
-            val rideId = rideIds[sample.rideId] ?: continue
-            db.telemetryDao().insert(sample.toEntity(rideId))
+        // Read from the pack and written in batches, so a year of 1 Hz rides never sits in memory whole.
+        val samples = ArrayList<TelemetrySampleEntity>(BATCH)
+        bundle.telemetryRows().use { rows ->
+            for (sample in rows) {
+                if (actions[sample.rideId]?.action == RowAction.KEEP) continue
+                val rideId = rideIds[sample.rideId] ?: continue
+                samples += sample.toEntity(rideId)
+                if (samples.size == BATCH) {
+                    db.telemetryDao().insertAll(samples)
+                    samples.clear()
+                }
+            }
         }
-        for (point in bundle.tracks) {
-            if (actions[point.rideId]?.action == RowAction.KEEP) continue
-            val rideId = rideIds[point.rideId] ?: continue
-            db.trackDao().insert(point.toEntity(rideId))
+        if (samples.isNotEmpty()) db.telemetryDao().insertAll(samples)
+        val points = ArrayList<TrackPointEntity>(BATCH)
+        bundle.trackRows().use { rows ->
+            for (point in rows) {
+                if (actions[point.rideId]?.action == RowAction.KEEP) continue
+                val rideId = rideIds[point.rideId] ?: continue
+                points += point.toEntity(rideId)
+                if (points.size == BATCH) {
+                    db.trackDao().insertAll(points)
+                    points.clear()
+                }
+            }
         }
+        if (points.isNotEmpty()) db.trackDao().insertAll(points)
     }
 
     private suspend fun rewriteKeptFuel(replacedLocal: Map<Long, Long>) {
@@ -331,6 +355,71 @@ class SnapshotArchive(
             val row = bundle.calibration.first { it.key == key }
             db.calibrationDao().put(row.toEntity())
         }
+    }
+}
+
+private const val BATCH = 500
+
+/**
+ * Telemetry and track points straight from the database, a row at a time, for every ride a pack
+ * holds. Read off the main thread; the caller closes each cursor.
+ */
+private class DatabaseRows(private val db: BumblebeeDb) : HeavyRows {
+    override fun telemetry(): RowCursor<SnapshotTelemetry> = rows(
+        "SELECT * FROM telemetry_samples WHERE rideId IN (SELECT id FROM rides) ORDER BY rideId, ts",
+    ) { c ->
+        SnapshotTelemetry(
+            id = c.long("id"),
+            rideId = c.long("rideId"),
+            ts = c.long("ts"),
+            speedKmh = c.getInt(c.getColumnIndexOrThrow("speedKmh")),
+            odometerKm = c.getInt(c.getColumnIndexOrThrow("odometerKm")),
+            tripAKm = c.getDouble(c.getColumnIndexOrThrow("tripAKm")),
+            tripBKm = c.getDouble(c.getColumnIndexOrThrow("tripBKm")),
+            fuelBars = c.column("fuelBars") { getInt(it) },
+            fuelEconKml = c.column("fuelEconKml") { getDouble(it) },
+        )
+    }
+
+    override fun tracks(): RowCursor<SnapshotTrack> = rows(
+        "SELECT * FROM track_points WHERE rideId IN (SELECT id FROM rides) ORDER BY rideId, ts",
+    ) { c ->
+        SnapshotTrack(
+            id = c.long("id"),
+            rideId = c.long("rideId"),
+            ts = c.long("ts"),
+            lat = c.getDouble(c.getColumnIndexOrThrow("lat")),
+            lng = c.getDouble(c.getColumnIndexOrThrow("lng")),
+            altitudeM = c.column("altitudeM") { getDouble(it) },
+            bearingDeg = c.column("bearingDeg") { getFloat(it) },
+            speedMps = c.column("speedMps") { getFloat(it) },
+            accuracyM = c.column("accuracyM") { getFloat(it) },
+        )
+    }
+
+    private fun <T> rows(sql: String, read: (Cursor) -> T): RowCursor<T> {
+        val cursor = db.query(sql, null)
+        return object : RowCursor<T> {
+            private var ready = cursor.moveToFirst()
+
+            override fun hasNext() = ready
+
+            override fun next(): T {
+                if (!ready) throw NoSuchElementException()
+                val row = read(cursor)
+                ready = cursor.moveToNext()
+                return row
+            }
+
+            override fun close() = cursor.close()
+        }
+    }
+
+    private fun Cursor.long(name: String) = getLong(getColumnIndexOrThrow(name))
+
+    private fun <T> Cursor.column(name: String, read: Cursor.(Int) -> T): T? {
+        val index = getColumnIndexOrThrow(name)
+        return if (isNull(index)) null else read(index)
     }
 }
 
