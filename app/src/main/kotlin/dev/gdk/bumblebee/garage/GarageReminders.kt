@@ -42,7 +42,9 @@ object GarageReminders {
                 app.prefs.lastServiceOdoKm,
             )
             val today = LocalDate.now()
-            val odo = app.latestTelemetry.value?.odometerKm
+            // The daily check usually runs with the bike off, so fall back to the last odometer the
+            // bike sent (as the screens and Care widget do); otherwise km-only plans never remind.
+            val odo = app.latestTelemetry.value?.odometerKm ?: app.capture.latestKnownOdometerKm()
             val remindDays = app.prefs.remindDays
             val remindKm = app.prefs.remindKm
             val rides = app.capture.finishedRides().map { it.toRecord() }
@@ -105,10 +107,11 @@ object GarageReminders {
             if (!granted) return
         }
         ensureChannel(context)
+        // Straight to the Service screen, where the overdue items are and can be marked done.
         val open = PendingIntent.getActivity(
             context,
             0,
-            Intent(context, MainActivity::class.java),
+            MainActivity.open(context, "service"),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val inbox = NotificationCompat.InboxStyle().setBigContentTitle("Bike care")
@@ -136,7 +139,14 @@ object GarageReminders {
 class GarageCheckReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action
-        if (action != GarageReminders.ACTION_CHECK && action != Intent.ACTION_BOOT_COMPLETED) return
+        if (action != GarageReminders.ACTION_CHECK && action != Intent.ACTION_BOOT_COMPLETED &&
+            action != Intent.ACTION_MY_PACKAGE_REPLACED
+        ) {
+            return
+        }
+        // A restart (and some updates) drops the daily alarm; set it again so reminders keep coming
+        // without the app being opened.
+        if (action != GarageReminders.ACTION_CHECK) GarageReminders.scheduleDaily(context)
         val pending = goAsync()
         Thread {
             try {

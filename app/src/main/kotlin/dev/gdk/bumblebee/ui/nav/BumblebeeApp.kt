@@ -138,6 +138,7 @@ fun BumblebeeApp() {
         val route = when (request) {
             "fuel" -> "fuel"
             "service" -> "garage/service"
+            "transfer" -> "transfer"
             "garage" -> Pillar.GARAGE.route
             "ride" -> Pillar.RIDE.route
             "journey" -> Pillar.JOURNEY.route
