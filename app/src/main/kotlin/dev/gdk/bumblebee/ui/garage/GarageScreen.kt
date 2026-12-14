@@ -284,6 +284,7 @@ private fun GarageBody(
                 )
                 ListRow(
                     title = "Transfer",
+                    subtitle = state.backupLine,
                     onClick = onOpenTransfer,
                     showDivider = false,
                     leading = { ListRowIcon(Icons.Rounded.SwapHoriz) },

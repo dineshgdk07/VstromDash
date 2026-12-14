@@ -20,16 +20,20 @@ import dev.gdk.bumblebee.MainActivity
 import dev.gdk.bumblebee.data.local.toRecord
 import dev.gdk.bumblebee.ride.GarageCare
 import dev.gdk.bumblebee.ride.RideRhythm
+import dev.gdk.bumblebee.snapshot.BackupNudge
+import dev.gdk.bumblebee.transfer.BackupPrefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
+import java.time.ZoneId
 import java.util.Calendar
 
 object GarageReminders {
     const val CHANNEL = "garage_care"
     const val ACTION_CHECK = "dev.gdk.bumblebee.garage.CHECK"
     private const val NOTIFY_ID = 42
+    private const val BACKUP_NOTIFY_ID = 43
 
     suspend fun refresh(app: DashApp) {
         if (!app.prefs.remindersEnabled) return
@@ -73,12 +77,46 @@ object GarageReminders {
             }
             docs + plans
         }
+        nudgeBackup(app)
         if (lines.isEmpty()) return
         val stamp = LocalDate.now().toString() + "|" + lines.joinToString("|")
         if (stamp == app.prefs.lastReminderStamp) return
         app.prefs.lastReminderStamp = stamp
         post(app, lines)
     }
+
+    /** Once a week at most, while the last backup is out of date and rides have happened since. */
+    private suspend fun nudgeBackup(app: DashApp) {
+        val backup = BackupPrefs(app)
+        val last = backup.lastBackupMs
+        val now = System.currentTimeMillis()
+        val since = withContext(Dispatchers.IO) {
+            app.capture.finishedRides().count { !it.isDemo && it.mergedIntoId == null && (last == null || it.startTs > last) }
+        }
+        if (!BackupNudge.due(last, since, backup.lastNudgeMs, now)) return
+        if (!canNotify(app)) return
+        backup.lastNudgeMs = now
+        ensureChannel(app)
+        val open = PendingIntent.getActivity(
+            app,
+            1,
+            MainActivity.open(app, "transfer"),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val text = BackupNudge.message(last, since, now, ZoneId.systemDefault())
+        val n = NotificationCompat.Builder(app, CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Back up your rides")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        runCatching { NotificationManagerCompat.from(app).notify(BACKUP_NOTIFY_ID, n) }
+    }
+
+    private fun canNotify(context: Context): Boolean = Build.VERSION.SDK_INT < 33 ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     fun scheduleDaily(context: Context) {
         val am = context.getSystemService(AlarmManager::class.java) ?: return

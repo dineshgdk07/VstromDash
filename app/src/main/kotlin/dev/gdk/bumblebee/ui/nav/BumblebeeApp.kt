@@ -385,9 +385,19 @@ private fun TransferRoute(onBack: () -> Unit) {
             }
         },
     )
-    LaunchedEffect(Unit) {
-        model.onPackLoaded(withContext(Dispatchers.IO) { repository.preview() })
+    val backupPrefs = remember { dev.gdk.bumblebee.transfer.BackupPrefs(context) }
+    suspend fun loadPack() {
+        val preview = withContext(Dispatchers.IO) { repository.preview() }
+        val last = backupPrefs.lastBackupMs
+        val now = System.currentTimeMillis()
+        model.onPackLoaded(
+            preview,
+            lastBackup = dev.gdk.bumblebee.snapshot.BackupNudge.ago(last, now, java.time.ZoneId.systemDefault()),
+            stale = dev.gdk.bumblebee.snapshot.BackupNudge.isStale(last, now),
+            known = true,
+        )
     }
+    LaunchedEffect(Unit) { loadPack() }
     val events = dev.gdk.bumblebee.transfer.TransferEvents { text, fraction -> model.onStep(text, fraction) }
     LaunchedEffect(model) {
         model.commits.collect { overwrite ->
@@ -411,7 +421,9 @@ private fun TransferRoute(onBack: () -> Unit) {
                     context.contentResolver.openOutputStream(uri)?.use { repository.writeTo(it, events) }
                         ?: error("Android didn't let the app write there")
                 }
+                backupPrefs.lastBackupMs = System.currentTimeMillis()
                 model.onExported(bytes, displayName(context, uri) ?: "the pack")
+                model.onBackupSaved()
             } catch (error: Throwable) {
                 // Don't leave an empty or half-written file behind.
                 withContext(Dispatchers.IO) { runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) } }
