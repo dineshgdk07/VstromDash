@@ -221,7 +221,7 @@ class BikeBridgeService : LifecycleService() {
                 refreshNotification()
                 // Once a minute while riding, so the widgets' live km keeps up.
                 if (++ticks % 30 == 0 && (application as DashApp).capture.activeRideId != null) {
-                    listOf(HomeWidget.START, HomeWidget.BIKE, HomeWidget.TODAY).forEach { HomeWidgets.refresh(this@BikeBridgeService, it) }
+                    listOf(HomeWidget.START, HomeWidget.BIKE, HomeWidget.TODAY, HomeWidget.FUEL).forEach { HomeWidgets.refresh(this@BikeBridgeService, it) }
                 }
                 delay(2_000)
             }
@@ -690,10 +690,12 @@ class BikeBridgeService : LifecycleService() {
                 .format(java.time.Instant.ofEpochMilli(it.startTs))
         } ?: ""
         val prev = GarageSnapshot.read(app)
+        val bars = tel?.fuelBars ?: prev.fuelBars
+        val range = runCatching { app.capture.bikeEconomics(bars).rangeKm?.toInt() }.getOrNull() ?: prev.rangeKm
         GarageSnapshot.write(
             this,
-            fuelBars = tel?.fuelBars ?: prev.fuelBars,
-            rangeKm = prev.rangeKm,
+            fuelBars = bars,
+            rangeKm = range,
             serviceDueKm = app.prefs.remainingServiceKm(tel?.odometerKm) ?: prev.serviceDueKm,
             alert = prev.alert,
             todayKm = today,

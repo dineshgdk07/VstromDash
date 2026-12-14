@@ -268,10 +268,11 @@ class FuelLogViewModel(application: Application) : AndroidViewModel(application)
                 )
             }
             val prev = GarageSnapshot.read(app)
+            val range = runCatching { app.capture.bikeEconomics(bars).rangeKm?.toInt() }.getOrNull() ?: prev.rangeKm
             GarageSnapshot.write(
                 app,
                 fuelBars = bars,
-                rangeKm = prev.rangeKm,
+                rangeKm = range,
                 serviceDueKm = app.prefs.remainingServiceKm(odo) ?: prev.serviceDueKm,
                 alert = if (_ui.value.fullTank) "Full tank logged" else "Partial fill logged",
                 todayKm = prev.todayKm,
