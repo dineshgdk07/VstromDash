@@ -22,11 +22,19 @@ val appVersionName: String = (findProperty("versionName") as String?)?.removePre
 val appVersionCode: Int = appVersionName.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
     .let { (it.getOrElse(0) { 0 } * 10_000) + (it.getOrElse(1) { 0 } * 100) + it.getOrElse(2) { 0 } }
     .coerceAtLeast(1)
+    // CI's test builds pass a code that rises with each run, so each installs over the one before.
+    .let { code -> (findProperty("versionCode") as String?)?.toIntOrNull() ?: code }
 
 /** Release signing comes from the environment only; keystores never live in the repo. */
 val releaseStore: String? = System.getenv("BUMBLEBEE_STORE_FILE")
 /** Lets a local release build be debug-signed for testing the minified app: -PdebugSignRelease. */
 val debugSignRelease = hasProperty("debugSignRelease")
+/**
+ * CI signs pull request builds with one fixed debug key when it's given one (see
+ * docs/RELEASING.md), so each test build installs over the last. Without it, every CI machine
+ * makes its own debug key and a new test build has to replace the old one by uninstalling.
+ */
+val debugStore: String? = System.getenv("BUMBLEBEE_DEBUG_STORE_FILE")
 
 android {
     namespace = "dev.gdk.bumblebee"
@@ -42,7 +50,14 @@ android {
         versionName = appVersionName
     }
     signingConfigs {
-        getByName("debug")
+        getByName("debug") {
+            if (debugStore != null) {
+                storeFile = file(debugStore)
+                storePassword = System.getenv("BUMBLEBEE_DEBUG_STORE_PASSWORD") ?: "android"
+                keyAlias = System.getenv("BUMBLEBEE_DEBUG_KEY_ALIAS") ?: "androiddebugkey"
+                keyPassword = System.getenv("BUMBLEBEE_DEBUG_KEY_PASSWORD") ?: "android"
+            }
+        }
         create("release") {
             if (releaseStore != null) {
                 storeFile = file(releaseStore)
