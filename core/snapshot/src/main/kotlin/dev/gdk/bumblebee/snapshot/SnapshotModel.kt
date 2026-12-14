@@ -248,7 +248,56 @@ data class SnapshotBundle(
     val files: List<SnapshotFile> = emptyList(),
     /** Every other setting the app keeps, store by store; empty in packs made before it existed. */
     val settings: SnapshotSettings = SnapshotSettings(),
+    /**
+     * Telemetry and track points read one at a time, from the database on the way out or from
+     * the spooled pack on the way in, so a big garage never sits in memory whole. They come after
+     * the rows in [telemetry] and [tracks].
+     */
+    val heavy: HeavyRows? = null,
 )
+
+/** Rows handed over one at a time; close it when done so the file or database cursor is freed. */
+interface RowCursor<out T> : Iterator<T>, java.io.Closeable
+
+interface HeavyRows {
+    fun telemetry(): RowCursor<SnapshotTelemetry>
+    fun tracks(): RowCursor<SnapshotTrack>
+}
+
+fun <T> Iterator<T>.asRowCursor(onClose: () -> Unit = {}): RowCursor<T> {
+    val source = this
+    return object : RowCursor<T> {
+        override fun hasNext() = source.hasNext()
+        override fun next() = source.next()
+        override fun close() = onClose()
+    }
+}
+
+/** Every telemetry row in the bundle: the listed ones, then the streamed ones. */
+fun SnapshotBundle.telemetryRows(): RowCursor<SnapshotTelemetry> = joined(telemetry, heavy?.telemetry())
+
+/** Every track point in the bundle: the listed ones, then the streamed ones. */
+fun SnapshotBundle.trackRows(): RowCursor<SnapshotTrack> = joined(tracks, heavy?.tracks())
+
+/** The same rows without those that belong to [rideIds]. */
+fun HeavyRows.withoutRides(rideIds: Set<Long>): HeavyRows {
+    if (rideIds.isEmpty()) return this
+    val source = this
+    return object : HeavyRows {
+        override fun telemetry() = source.telemetry().filtered { it.rideId !in rideIds }
+        override fun tracks() = source.tracks().filtered { it.rideId !in rideIds }
+    }
+}
+
+private fun <T> joined(listed: List<T>, streamed: RowCursor<T>?): RowCursor<T> {
+    if (streamed == null) return listed.iterator().asRowCursor()
+    return (listed.asSequence() + streamed.asSequence()).iterator().asRowCursor { streamed.close() }
+}
+
+private fun <T> RowCursor<T>.filtered(keep: (T) -> Boolean): RowCursor<T> {
+    val source = this
+    return asSequence().filter(keep).iterator().asRowCursor { source.close() }
+}
 
 /**
  * The app's settings stores (bike profile, saved places, share and video choices and so on), key
