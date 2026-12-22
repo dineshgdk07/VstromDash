@@ -93,6 +93,20 @@ class RideRecorderTest {
         assertEquals(null, snap.odoStartKm)
     }
 
+    @Test
+    fun `a ride ended where the bike stopped keeps idle time inside the ride`() {
+        val r = RideRecorder()
+        r.start(0L)
+        r.onSpeedTick(ts = 0L, speedKmh = 40)
+        r.onSpeedTick(ts = 10_000L, speedKmh = 40) // 10 s moving
+        // Then parked: idle ticks for a long wait after the bike stopped.
+        for (i in 1..30) r.onSpeedTick(ts = 10_000L + i * 10_000L, speedKmh = 0)
+        // Ended at the last moving moment plus 20 s, not after the wait.
+        val agg = r.stop(30_000L)
+        assertEquals(10, agg.movingSec)
+        assertEquals(20, agg.idleSec)
+    }
+
     @Test(expected = IllegalStateException::class)
     fun `stop before start throws`() {
         RideRecorder().stop(0L)

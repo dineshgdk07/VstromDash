@@ -63,10 +63,11 @@ class JourneyPrefs(context: Context) {
         set(value) {
             val arr = JSONArray()
             value.takeLast(KEEP).forEach { e ->
-                arr.put(
-                    JSONObject().put("s", e.startTs).put("e", e.endTs ?: -1).put("d", e.destination.orEmpty())
-                        .put("eta", e.firstEtaTs ?: -1).put("km", e.firstTotalKm ?: Double.NaN).put("a", e.arrived),
-                )
+                // Android's JSONObject refuses NaN, so an unknown distance is simply left out.
+                val o = JSONObject().put("s", e.startTs).put("e", e.endTs ?: -1).put("d", e.destination.orEmpty())
+                    .put("eta", e.firstEtaTs ?: -1).put("a", e.arrived)
+                e.firstTotalKm?.takeIf { !it.isNaN() && !it.isInfinite() }?.let { o.put("km", it) }
+                arr.put(o)
             }
             prefs.edit().putString(KEY_LOG, arr.toString()).apply()
         }

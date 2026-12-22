@@ -70,6 +70,8 @@ import kotlin.math.roundToInt
 
 @Composable
 fun RiderHudScreen(model: HudViewModel = viewModel()) {
+    // Mounted on the bars mid-ride: the screen mustn't time out.
+    dev.gdk.bumblebee.ui.components.KeepScreenOn()
     val state by model.ui.collectAsStateWithLifecycle()
     val digital = if (state.speed.source == SpeedSource.NONE) "—" else state.speed.speedKmh.toString()
     val readyColor = when (state.readiness.band) {

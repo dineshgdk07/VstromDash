@@ -146,21 +146,38 @@ class RouteGuide(
     }
     private var index = 0
     private var offSince: Long? = null
+    /** Metres along the route at the last fix, and when it came, to bound how far the next can go. */
+    private var lastDoneM: Double? = null
+    private var lastAtMs: Long? = null
 
     val totalM: Double get() = along.lastOrNull() ?: 0.0
 
     /**
      * Where [fix] is on the route. Searches forward from the last match (plus a little back) so
      * a road that passes near itself doesn't jump the rider ahead.
+     *
+     * With [atMs], the time of the fix, the forward search only reaches as far as the rider can
+     * have ridden since the last fix. On a hairpin the next leg can be nearer than the road the
+     * rider is on; without that limit the guide would jump to it and skip the turn.
      */
-    fun progress(fix: LatLng): NavProgress {
+    fun progress(fix: LatLng, atMs: Long? = null): NavProgress {
         val pts = route.points
         if (pts.size < 2) return NavProgress(null, null, 0.0, 0.0, 0.0, 0.0, true, 0)
         var bestI = index
         var bestT = 0.0
         var bestD = Double.MAX_VALUE
-        val from = (index - 3).coerceAtLeast(0)
-        val to = (index + 400).coerceAtMost(pts.size - 2)
+        var from = (index - 3).coerceAtLeast(0)
+        var to = (index + 400).coerceAtMost(pts.size - 2)
+        val prevDone = lastDoneM
+        val prevAt = lastAtMs
+        if (atMs != null && prevDone != null && prevAt != null) {
+            val reachM = SNAP_SLACK_M + (atMs - prevAt).coerceAtLeast(0) / 1000.0 * MAX_SPEED_MPS
+            from = index.coerceAtMost(pts.size - 2)
+            while (from > 0 && along[from] > prevDone - SNAP_SLACK_M) from--
+            to = index.coerceAtMost(pts.size - 2)
+            while (to < pts.size - 2 && along[to + 1] <= prevDone + reachM) to++
+        }
+        lastAtMs = atMs
         for (i in from..to) {
             val (t, d) = project(fix, pts[i], pts[i + 1])
             if (d < bestD) {
@@ -182,6 +199,7 @@ class RouteGuide(
         }
         index = bestI
         val done = along[bestI] + (along[bestI + 1] - along[bestI]) * bestT
+        lastDoneM = done
         val remaining = (totalM - done).coerceAtLeast(0.0)
         val stepIdx = route.steps.indexOfFirst { along[it.endIndex.coerceIn(0, pts.lastIndex)] > done + 1 }
         val step = route.steps.getOrNull(stepIdx)
@@ -194,7 +212,9 @@ class RouteGuide(
             remainingM = remaining,
             remainingS = remaining * pace,
             offRouteM = bestD,
-            arrived = remaining < ARRIVE_M,
+            // Near the end of the line and actually on it, or simply at the destination: a fix
+            // far off the route whose nearest route point is the end isn't an arrival.
+            arrived = (remaining < ARRIVE_M && bestD < ARRIVE_OFF_ROUTE_M) || metres(fix, pts.last()) < ARRIVE_NEAR_M,
             index = bestI,
         )
     }
@@ -214,6 +234,14 @@ class RouteGuide(
 
     companion object {
         const val ARRIVE_M = 30.0
+        /** Furthest from the line that still counts as arriving at its end. */
+        const val ARRIVE_OFF_ROUTE_M = 100.0
+        /** This close to the destination point counts as arrived, wherever the line runs. */
+        const val ARRIVE_NEAR_M = 40.0
+        /** Slack for GPS error when bounding the search between fixes. */
+        const val SNAP_SLACK_M = 40.0
+        /** About 160 km/h: no faster than this along the route between two fixes. */
+        const val MAX_SPEED_MPS = 45.0
         const val OFF_ROUTE_M = 60.0
         const val OFF_ROUTE_MS = 8_000L
 

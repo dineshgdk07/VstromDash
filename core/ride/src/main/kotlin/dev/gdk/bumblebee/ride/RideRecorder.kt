@@ -127,6 +127,10 @@ class RideRecorder {
     }
 
     private fun aggregates(endTs: Long): RideAggregates {
+        // A ride can end before its last samples (a phone-only ride ends where the bike stopped,
+        // not after the wait that followed), so idle time never runs past the ride's own length.
+        val elapsedSec = ((endTs - startTs) / 1000L).coerceAtLeast(0L).toInt()
+        val idle = idleSec.coerceAtMost((elapsedSec - movingSec).coerceAtLeast(0))
         return RideAggregates(
             startTs = startTs,
             endTs = endTs,
@@ -134,7 +138,7 @@ class RideRecorder {
             odoEndKm = odoEndKm,
             gpsDistanceM = gpsDistanceM,
             movingSec = movingSec,
-            idleSec = idleSec,
+            idleSec = idle,
             maxSpeedKmh = maxSpeedKmh,
             avgMovingSpeedKmh = if (movingSec > 0) movingSpeedSecSum / movingSec else 0.0,
             fuelBarsStart = fuelBarsStart,

@@ -65,4 +65,39 @@ class RouteGuideTest {
         assertFalse(guide.shouldReroute(guide.progress(LatLng(12.906, 77.6)), 10_000))
         assertFalse(guide.shouldReroute(off, 11_000))
     }
+
+    /** Up 222 m, across 33 m, back down 222 m: a hairpin whose return leg runs close by. */
+    private fun hairpin(): NavRoute {
+        val up = (0..20).map { LatLng(12.900 + it * 0.0001, 77.6000) }
+        val across = (1..3).map { LatLng(12.902, 77.6000 + it * 0.0001) }
+        val down = (1..20).map { LatLng(12.902 - it * 0.0001, 77.6003) }
+        val pts = up + across + down
+        return NavRoute(
+            points = pts,
+            steps = listOf(
+                RouteStep(ArrowKind.U_TURN, "Turn around", 222.0, 20),
+                RouteStep(ArrowKind.ARRIVE, "Arrive", 255.0, pts.lastIndex),
+            ),
+            distanceM = 477.0,
+            durationS = 60.0,
+            destination = "Viewpoint",
+        )
+    }
+
+    @Test fun `a hairpin's return leg close by doesn't pull the rider ahead`() {
+        val guide = RouteGuide(hairpin())
+        guide.progress(LatLng(12.9001, 77.6000), atMs = 0)
+        // One second later, a GPS fix that is slightly nearer the return leg than the climb.
+        val p = guide.progress(LatLng(12.9005, 77.60016), atMs = 1_000)
+        assertEquals(ArrowKind.U_TURN, p.step!!.arrow)
+        assertTrue(p.remainingM > 300)
+        assertFalse(p.arrived)
+    }
+
+    @Test fun `a fix far off the route near its end isn't an arrival`() {
+        val guide = RouteGuide(route())
+        val p = guide.progress(LatLng(12.912, 77.6099))
+        assertTrue(p.offRouteM > 150)
+        assertFalse(p.arrived)
+    }
 }

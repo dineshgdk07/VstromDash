@@ -110,7 +110,7 @@ object NavSession {
     private suspend fun onFix(routing: Routing, here: LatLng) {
         val g = guide ?: return
         val now = System.currentTimeMillis()
-        val p = g.progress(here)
+        val p = g.progress(here, now)
         _state.value = _state.value?.copy(progress = p, here = here)
         publish(p, g.route)
         if (p.arrived) {
@@ -128,6 +128,9 @@ object NavSession {
             val current = _state.value ?: return
             _state.value = current.copy(rerouting = true)
             DevLog.d("nav", "off route ${p.offRouteM.toInt()} m, re-planning")
+            // Count the attempt, not just a success: with no signal or an API error the next try
+            // waits 20 s instead of firing on every GPS fix.
+            lastReroute = now
             plan(routing, here, current.destination)
         }
     }

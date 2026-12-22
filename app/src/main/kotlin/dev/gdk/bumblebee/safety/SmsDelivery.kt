@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.telephony.SmsManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -48,6 +49,8 @@ object SmsDelivery {
     private val requestCodes = AtomicInteger((System.currentTimeMillis() % 100_000).toInt() * 100)
     private var batch = 0
     private var appContext: Context? = null
+    /** Keeps the retry timers running with the screen off while any text is still in play. */
+    private var wake: PowerManager.WakeLock? = null
 
     private class Contact(val number: String, val parts: ArrayList<String>) {
         var attempt = 0
@@ -62,7 +65,8 @@ object SmsDelivery {
 
     /**
      * Sends [body] to every number, replacing any earlier send-out's tracking. Returns how many
-     * were handed to the phone; [status] then follows what the network did with them.
+     * contacts it is now following: handed to the phone, or refused for now and waiting to retry.
+     * [status] then follows what the network did with them.
      */
     fun send(context: Context, numbers: List<String>, body: String): Int {
         val ctx = context.applicationContext
@@ -73,16 +77,46 @@ object SmsDelivery {
         val parts = sms.divideMessage(body)
         contacts = numbers.map { Contact(it, parts) }
         _status.value = Status(total = contacts.size)
-        var queued = 0
-        contacts.forEachIndexed { i, c -> if (dispatch(ctx, sms, i, c)) queued++ }
+        holdAwake(ctx)
+        contacts.forEachIndexed { i, c -> dispatch(ctx, sms, i, c) }
         publish()
-        return queued
+        return contacts.count { it.state != State.FAILED }
     }
 
     /** Stops retrying; the status stays for the screen. */
     fun stop() {
         main.removeCallbacksAndMessages(null)
         batch++
+        releaseAwake()
+    }
+
+    /**
+     * Stops retrying and returns the numbers the last send-out may have reached: confirmed
+     * sent, or handed to the network with no answer yet. Ones still waiting to retry or
+     * failed are left out, since they never went.
+     */
+    fun stopAndReached(): List<String> {
+        val reached = contacts.filter { it.state == State.SENT || (it.state == State.SENDING && it.attempt > 0) }
+            .map { it.number }
+        stop()
+        publish()
+        return reached
+    }
+
+    private fun holdAwake(ctx: Context) {
+        if (wake == null) {
+            wake = runCatching {
+                ctx.getSystemService(PowerManager::class.java)
+                    ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "bumblebee:sms")
+                    ?.apply { setReferenceCounted(false) }
+            }.getOrNull()
+        }
+        // The whole retry ladder is about 25 minutes.
+        runCatching { wake?.acquire(30 * 60_000L) }
+    }
+
+    private fun releaseAwake() {
+        runCatching { wake?.takeIf { it.isHeld }?.release() }
     }
 
     private fun dispatch(ctx: Context, sms: SmsManager, index: Int, c: Contact): Boolean {
@@ -137,6 +171,7 @@ object SmsDelivery {
 
     private fun publish() {
         val s = _status.value ?: return
+        if (contacts.none { it.state == State.SENDING || it.state == State.WAITING }) releaseAwake()
         _status.value = s.copy(
             sent = contacts.count { it.state == State.SENT },
             failed = contacts.count { it.state == State.FAILED },

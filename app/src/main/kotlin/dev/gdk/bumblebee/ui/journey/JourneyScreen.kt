@@ -414,7 +414,8 @@ private fun LogCard(state: JourneyUi) {
                     title = e.destination ?: "Trip on ${dayLabel(e.startTs)}",
                     subtitle = listOfNotNull(
                         dayLabel(e.startTs),
-                        e.firstTotalKm?.let { "%.0f km".format(it) },
+                        // Trips logged before the distance fix saved 0 km; show nothing rather than 0.
+                        e.firstTotalKm?.takeIf { it > 0 }?.let { "%.0f km".format(it) },
                         if (!e.arrived) "stopped early" else null,
                     ).joinToString(" · "),
                     showDivider = i < minOf(4, state.log.lastIndex),
@@ -489,6 +490,8 @@ private fun PrefsCard(state: JourneyUi, onAuto: (Boolean) -> Unit, onBig: (BigMo
 /** The app's own navigation: the map (when allowed), status, and the way out. */
 @Composable
 private fun NavPanel(s: NavState, onRetry: () -> Unit, onEnd: () -> Unit) {
+    // Turn-by-turn on a mounted phone: keep the screen on while navigating.
+    dev.gdk.bumblebee.ui.components.KeepScreenOn()
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         val mapBox = Modifier.fillMaxWidth().height(260.dp).clip(ShapeLg)
         when {
