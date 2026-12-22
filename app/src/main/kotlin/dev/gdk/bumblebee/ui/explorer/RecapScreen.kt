@@ -31,16 +31,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -63,6 +68,8 @@ import dev.gdk.bumblebee.ui.components.LiveNumber
 import dev.gdk.bumblebee.ui.components.MotionSpecs
 import dev.gdk.bumblebee.ui.components.rememberPlayOnce
 import dev.gdk.bumblebee.ui.components.routeDrawOn
+import dev.gdk.bumblebee.ui.components.meterFill
+import dev.gdk.bumblebee.ui.components.rememberMeter
 import dev.gdk.bumblebee.ui.ride.formatClock
 import dev.gdk.bumblebee.ui.ride.formatKm
 import dev.gdk.bumblebee.ui.sharecard.ShareCardGallery
@@ -75,9 +82,14 @@ import dev.gdk.bumblebee.ui.theme.Surface as CardSurface
 import dev.gdk.bumblebee.ui.theme.ShapeLg
 import dev.gdk.bumblebee.ui.theme.TextPrimary
 import dev.gdk.bumblebee.ui.theme.TextSecondary
+import dev.gdk.bumblebee.ui.theme.Stroke as StrokeColor
+import dev.gdk.bumblebee.ui.theme.ShapePill
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import kotlinx.coroutines.flow.drop
 
 @Composable
 fun RecapScreen(period: RecapPeriod, onBack: () -> Unit) {
@@ -139,20 +151,53 @@ private fun ColumnScope.RecapPager(state: RecapUi, shareNonce: Int) {
     LaunchedEffect(shareNonce) {
         if (shareNonce > 0) pagerState.animateScrollToPage(state.pages.lastIndex)
     }
+    // A light tick as each page settles, and a firmer one on the closing card.
+    val haptic = LocalHapticFeedback.current
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }.drop(1).collect { page ->
+            haptic.performHapticFeedback(
+                if (page == state.pages.lastIndex) HapticFeedbackType.Confirm else HapticFeedbackType.SegmentTick,
+            )
+        }
+    }
+    RecapProgress(count = state.pages.size, current = pagerState.settledPage)
     VerticalPager(
         state = pagerState,
         modifier = Modifier.weight(1f).padding(top = 12.dp),
         pageSpacing = 12.dp,
     ) { index ->
         val page = state.pages[index]
+        // A page's entrance waits until it has settled, not while it is half swiped in.
+        val active = pagerState.settledPage == index
         if (page is RecapPage.Share) {
-            SharePage(state.period, state.card)
+            SharePage(state.period, state.card, active)
         } else {
             FactPage(
                 fact = factFor(page),
                 label = state.period.label,
                 position = "${index + 1} / ${state.pages.size}",
                 more = index < state.pages.lastIndex,
+                active = active,
+            )
+        }
+    }
+}
+
+/** Thin segments over the pages, lit up to the one showing, like a story. */
+@Composable
+private fun RecapProgress(count: Int, current: Int) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        repeat(count) { i ->
+            val lit by rememberMeter(if (i <= current) 1f else 0f)
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(3.dp)
+                    .background(StrokeColor, ShapePill)
+                    .meterFill(Lime) { lit },
             )
         }
     }
@@ -212,18 +257,25 @@ private fun factFor(page: RecapPage): RecapFact = when (page) {
 }
 
 @Composable
-private fun FactPage(fact: RecapFact, label: String, position: String, more: Boolean) {
-    // The same dark card and accent as the Cockpit: accent title, light figures.
+private fun FactPage(fact: RecapFact, label: String, position: String, more: Boolean, active: Boolean) {
+    // The same dark card and accent as the Cockpit: accent title, light figures. The first time a
+    // page settles, its card wipes up from the bottom and the words fade in behind it.
+    val wipe by rememberPlayOnce(key = fact.title, durationMs = 520, ready = active)
     Column(
         Modifier
             .fillMaxSize()
-            .background(CardSurface, ShapeLg)
+            .drawBehind {
+                val h = size.height * wipe
+                val r = 20.dp.toPx()
+                drawRoundRect(CardSurface, Offset(0f, size.height - h), Size(size.width, h), CornerRadius(r, r))
+            }
+            .graphicsLayer { alpha = ((wipe - 0.35f) / 0.65f).coerceIn(0f, 1f) }
             .padding(24.dp),
     ) {
         Text(label, style = MaterialTheme.typography.labelLarge, color = TextSecondary)
         Text(fact.title.uppercase(), style = MaterialTheme.typography.headlineMedium, color = Lime)
         Spacer(Modifier.weight(1f))
-        LiveNumber(fact.number, style = giantNumber(fact.number), color = TextPrimary)
+        LiveNumber(fact.number, style = giantNumber(fact.number), color = TextPrimary, start = active)
         fact.unit?.let { Text(it, style = MaterialTheme.typography.titleLarge, color = TextSecondary) }
         fact.lines.forEachIndexed { i, line ->
             Text(
@@ -233,7 +285,7 @@ private fun FactPage(fact: RecapFact, label: String, position: String, more: Boo
                 modifier = Modifier.padding(top = if (i == 0) 16.dp else 4.dp),
             )
         }
-        if (fact.track.size >= 2) TrackSketch(fact.track)
+        if (fact.track.size >= 2) TrackSketch(fact.track, active)
         Spacer(Modifier.weight(1f))
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (more) {
@@ -257,10 +309,10 @@ private fun giantNumber(text: String): TextStyle {
 }
 
 @Composable
-private fun TrackSketch(track: List<GpsFix>) {
+private fun TrackSketch(track: List<GpsFix>, active: Boolean) {
     val points = remember(track) { TrackPlot.normalize(track) }
     if (points.size < 2) return
-    val drawn by rememberPlayOnce(key = track.size to track.firstOrNull()?.ts, durationMs = MotionSpecs.DRAW_ON_MS)
+    val drawn by rememberPlayOnce(key = track.size to track.firstOrNull()?.ts, durationMs = MotionSpecs.DRAW_ON_MS, ready = active)
     Spacer(
         Modifier
             .fillMaxWidth()
@@ -279,7 +331,9 @@ private fun TrackSketch(track: List<GpsFix>) {
 }
 
 @Composable
-private fun SharePage(period: RecapPeriod, card: ShareCardModel?) {
+private fun SharePage(period: RecapPeriod, card: ShareCardModel?, active: Boolean) {
+    // The closing card lands like a stamp: a touch large, settling into place.
+    val stamp by rememberPlayOnce(key = "stamp", durationMs = 360, ready = active)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val bitmap by produceState<Bitmap?>(null, card) {
@@ -307,7 +361,11 @@ private fun SharePage(period: RecapPeriod, card: ShareCardModel?) {
                 Image(
                     bitmap = image.asImageBitmap(),
                     contentDescription = "${period.label} recap card",
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().graphicsLayer {
+                        val k = 1.08f - 0.08f * stamp
+                        scaleX = k
+                        scaleY = k
+                    },
                     contentScale = ContentScale.Fit,
                 )
             }
