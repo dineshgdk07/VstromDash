@@ -121,9 +121,23 @@ Gap inside a bento grid **12dp**. Icon tiles **64dp** square with a 28dp icon. M
   device is the chunky offset (§4.1).
 - Press: face translates down by the offset depth (the slab stays still) over 80ms, and haptic
   `LongPress`/`TextHandleMove` light tick. Release springs back (`spring(dampingRatio = 0.6f)`).
-- Screen transitions keep the existing `NavMotion.kt`. Tiles entering a screen may stagger-fade
-  (40ms per tile, max 6).
-- Honour reduced-motion: if animations are off, skip stagger and press travel.
+- Springs live in `MotionSpecs` (`ui/components/Motion.kt`): **press** (as above), **settle**
+  (critically damped, about 350 ms: screen changes, cards growing into screens) and **needle**
+  (damping 0.78, a slight overshoot like a real gauge: speed arc, rings, meters). Nothing else
+  bounces.
+- Screen changes (`NavMotion.kt`): tabs slide a third of the width over 220 ms. A card that opens a
+  detail screen shares its bounds with it (`Modifier.sharedCard(route)`), so the card grows into the
+  screen and back (or a predictive back swipe) shrinks it home.
+- Warning lamps and status dots step on and off (1 to 2 Hz), never a smooth every-frame fade, and
+  only while the warning is on.
+- One-off flourishes play once when their content first appears: numbers count up and then roll
+  their changed digits (`LiveNumber`), routes trace themselves (`routeDrawOn`), and the bike link's
+  start-up sequence runs when the link goes live (`rememberLinkStartUp`). Tiles entering a screen
+  may stagger-fade (40ms per tile, max 6).
+- Animate in the draw or layer step, never by re-measuring layout, and read animated values inside
+  draw blocks.
+- Motion level (Settings → Motion): **Full**, **Calm** (screen changes, presses and live gauges, no
+  flourishes) or **Off**. The phone's "remove animations" setting always means Off.
 
 ## 3. Iconography & illustration
 

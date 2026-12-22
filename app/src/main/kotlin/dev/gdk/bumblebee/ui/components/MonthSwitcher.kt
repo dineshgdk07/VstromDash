@@ -164,7 +164,7 @@ internal fun MonthYearPicker(
                 contentDescription = "Previous year",
                 enabled = year > MIN_YEAR,
             )
-            Text(
+            RollingText(
                 text = year.toString(),
                 style = NumberLarge,
                 color = TextPrimary,
