@@ -44,4 +44,29 @@ class GpsCapturePolicyTest {
         assertFalse(GpsCapturePolicy.isMoving(speedMps = 1.4f, bikeSpeedKmh = 4))
         assertFalse(GpsCapturePolicy.isMoving(speedMps = null, bikeSpeedKmh = null))
     }
+
+    private fun fix(sec: Int, speed: Float?, dLat: Double = 0.0) =
+        GpsFix(1_766_000_000_000L + sec * 1000L, 12.74 + dLat, 77.83, speedMps = speed)
+
+    @Test
+    fun `a stopped bike saves a fix every five seconds, not every second`() {
+        val saved = fix(0, 0f)
+        assertFalse(GpsCapturePolicy.shouldSave(fix(1, 0.2f), saved))
+        assertFalse(GpsCapturePolicy.shouldSave(fix(4, 0.2f), saved))
+        assertTrue(GpsCapturePolicy.shouldSave(fix(5, 0.2f), saved))
+    }
+
+    @Test
+    fun `moving fixes and the first stop are always saved`() {
+        assertTrue(GpsCapturePolicy.shouldSave(fix(1, 12f), fix(0, 12f)))
+        assertTrue(GpsCapturePolicy.shouldSave(fix(1, 0f), fix(0, 12f)))
+        assertTrue(GpsCapturePolicy.shouldSave(fix(1, 3f), fix(0, 0f)))
+        assertTrue(GpsCapturePolicy.shouldSave(fix(0, 0f), null))
+    }
+
+    @Test
+    fun `a stopped fix that drifted ten metres is saved, and no speed means save`() {
+        assertTrue(GpsCapturePolicy.shouldSave(fix(1, 0.5f, dLat = 0.0002), fix(0, 0f)))
+        assertTrue(GpsCapturePolicy.shouldSave(fix(1, null), fix(0, 0f)))
+    }
 }
