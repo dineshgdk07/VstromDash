@@ -589,6 +589,9 @@ class VideoOverlay(
         }
         label("BUMBLEBEE", left, height - 92 * u, 26 * u, Color.WHITE, a * 0.7f, fonts.labelBold, tracking = 0.25f)
         label(Terrarium.ATTRIBUTION + if (plan.water != null) "  ·  Water © OpenStreetMap contributors" else "", left, height - 54 * u, 18 * u, Color.WHITE, a * 0.45f, fonts.label)
+        plan.buildings?.let { b ->
+            label(b.credit, left, height - 30 * u, fitSize(b.credit, fonts.label, 18 * u, width - left * 2), Color.WHITE, a * 0.45f, fonts.label)
+        }
     }
 
     private fun scrimBottom(top: Float, maxAlpha: Int, a: Float) {

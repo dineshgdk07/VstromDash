@@ -82,14 +82,16 @@ class VideoExportService : Service() {
             wake = runCatching {
                 getSystemService(PowerManager::class.java)?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "bumblebee:video")?.apply { acquire(30 * 60_000L) }
             }.getOrNull()
-            step(rideId, "Fetching terrain", null)
+            step(rideId, if (config.buildings) "Fetching terrain and buildings" else "Fetching terrain", null)
             val tiles = DemTiles(app)
             val plan = withContext(Dispatchers.IO) {
                 val input = RideVideoSource.load(app, rideId) ?: error("This ride has no GPS track to fly over.")
-                RideVideoPlan.build(input, config, tiles::tile, MapTileSource(app)::tile) ?: error("The ride is too short for a video once the start and end are hidden.")
+                RideVideoPlan.build(input, config, tiles::tile, MapTileSource(app)::tile, Buildings.loader(BuildingTiles(app)))
+                    ?: error("The ride is too short for a video once the start and end are hidden.")
             }
-            DevLog.d("video", "plan ${"%.1f".format(plan.routeKm)} km, ${plan.totalS.toInt()} s, ${plan.timeline.moments.size} moments, flat=${plan.flat}, exag=${"%.2f".format(plan.exaggeration)}")
+            DevLog.d("video", "plan ${"%.1f".format(plan.routeKm)} km, ${plan.totalS.toInt()} s, ${plan.timeline.moments.size} moments, flat=${plan.flat}, exag=${"%.2f".format(plan.exaggeration)}, buildings=${plan.buildings?.footprints?.size ?: plan.buildingNote ?: "off"}")
             if (plan.flat) step(rideId, "No terrain data (offline?): rendering flat", null)
+            plan.buildingNote?.let { step(rideId, it, null) }
             val look = VideoLook(plan.sun, Accent.color.toArgb())
             val started = System.currentTimeMillis()
             val assets = withContext(Dispatchers.IO) { RideVideoSource.assets(app, plan, rideId) }

@@ -37,6 +37,14 @@ Lakes, reservoirs and rivers in ride videos are read from OpenStreetMap's standa
 (© OpenStreetMap contributors, ODbL), the same tiles the app's maps use; videos that show water
 credit them on the closing card.
 
+3D buildings in ride videos, when switched on, come from the
+[Overture Maps buildings theme](https://docs.overturemaps.org/guides/buildings) (© OpenStreetMap
+contributors and Overture Maps Foundation, ODbL; it also carries machine-traced footprints from
+Microsoft and Google Open Buildings), read from Overture's public PMTiles archive, or from
+[OpenFreeMap](https://openfreemap.org) vector tiles (© OpenMapTiles, © OpenStreetMap contributors,
+ODbL) where Overture can't serve a tile. Both are fetched at export time, without a key, and
+cached on the phone. Videos with buildings credit them on the closing card.
+
 ## Fonts (`app/src/main/res/font`)
 
 | Font | Licence | Source |
