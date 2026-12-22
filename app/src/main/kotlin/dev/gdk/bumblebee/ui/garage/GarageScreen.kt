@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import dev.gdk.bumblebee.ride.Ownership
+import dev.gdk.bumblebee.ui.nav.sharedCard
 import dev.gdk.bumblebee.ui.components.ChunkyDialog
 import dev.gdk.bumblebee.ui.components.ForgeSheet
 import dev.gdk.bumblebee.ui.theme.BlockLavender
@@ -228,6 +229,7 @@ private fun GarageBody(
             Column(Modifier.padding(top = 8.dp)) {
                 ListRow(
                     title = "Fuel log",
+                    modifier = Modifier.sharedCard("fuel"),
                     onClick = onOpenFuel,
                     leading = { ListRowIcon(Icons.Rounded.LocalGasStation) },
                     trailing = {
@@ -242,12 +244,14 @@ private fun GarageBody(
                 )
                 ListRow(
                     title = "Documents",
+                    modifier = Modifier.sharedCard("garage/documents"),
                     onClick = onOpenDocuments,
                     leading = { ListRowIcon(Icons.Rounded.Description) },
                     trailing = { StatusChip(docs.first, text = docs.second) },
                 )
                 ListRow(
                     title = "Service",
+                    modifier = Modifier.sharedCard("garage/service"),
                     subtitle = state.nextService?.title,
                     onClick = onOpenService,
                     leading = { ListRowIcon(Icons.Rounded.Build) },
@@ -264,6 +268,7 @@ private fun GarageBody(
                 )
                 ListRow(
                     title = "Bike passport",
+                    modifier = Modifier.sharedCard("garage/passport"),
                     subtitle = extras?.odo?.since?.let { "Since ${it.format(DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH))}" },
                     onClick = onOpenPassport,
                     leading = { ListRowIcon(Icons.Rounded.Badge) },
@@ -278,12 +283,14 @@ private fun GarageBody(
                 )
                 ListRow(
                     title = "Settings",
+                    modifier = Modifier.sharedCard("garage/settings"),
                     onClick = onOpenSettings,
                     leading = { ListRowIcon(Icons.Rounded.Settings) },
                     trailing = { ListRowChevron() },
                 )
                 ListRow(
                     title = "Transfer",
+                    modifier = Modifier.sharedCard("transfer"),
                     subtitle = state.backupLine,
                     onClick = onOpenTransfer,
                     showDivider = false,
@@ -299,7 +306,7 @@ private fun GarageBody(
 @Composable
 private fun CostCard(o: Ownership, onClick: () -> Unit) {
     SectionCard(
-        modifier = Modifier.clip(ShapeLg).clickable(onClick = onClick),
+        modifier = Modifier.sharedCard("garage/costs").clip(ShapeLg).clickable(onClick = onClick),
         header = { SectionLabel(text = "Cost of ownership") },
     ) {
         Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.Bottom) {

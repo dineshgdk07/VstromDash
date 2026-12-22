@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -121,7 +120,7 @@ fun FuelLogScreen(
     model: FuelLogViewModel = viewModel(),
 ) {
     val state by model.ui.collectAsStateWithLifecycle()
-    BackHandler(onBack = onBack)
+    // No BackHandler: the nav host pops this screen, which lets a predictive back swipe preview it.
     FuelLogBody(
         state = state,
         actions = FuelActions(

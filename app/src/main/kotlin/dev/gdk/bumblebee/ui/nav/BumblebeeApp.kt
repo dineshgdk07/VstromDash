@@ -5,10 +5,16 @@ import android.content.res.Configuration
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -20,6 +26,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NamedNavArgument
+import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -64,6 +73,7 @@ import dev.gdk.bumblebee.snapshot.SnapshotWidget
 import dev.gdk.bumblebee.transfer.BringIn
 import dev.gdk.bumblebee.transfer.TransferRepository
 import dev.gdk.bumblebee.transfer.WidgetStore
+import dev.gdk.bumblebee.ui.components.LocalMotion
 import dev.gdk.bumblebee.ui.theme.Canvas
 import dev.gdk.bumblebee.ui.transfer.TransferScreen
 import dev.gdk.bumblebee.ui.transfer.TransferViewModel
@@ -79,6 +89,7 @@ import dev.gdk.bumblebee.ui.theme.ScreenGutter
 /** Portrait gutter (§2.4). Applied once around the nav host, not inside each screen. */
 val ShellContentPadding = PaddingValues(horizontal = ScreenGutter)
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun BumblebeeApp() {
     GpsBinder()
@@ -174,157 +185,183 @@ fun BumblebeeApp() {
             }
         },
     ) { innerPadding ->
-        NavHost(
-            navController = navController,
-            startDestination = Pillar.COCKPIT.route,
-            modifier = Modifier
+        val motion = LocalMotion.current
+        SharedTransitionLayout(
+            Modifier
                 .padding(innerPadding)
                 .padding(ShellContentPadding),
-            enterTransition = { pillarEnter() },
-            exitTransition = { pillarExit() },
-            popEnterTransition = { pillarPopEnter() },
-            popExitTransition = { pillarPopExit() },
         ) {
-            Pillar.entries.forEach { pillar ->
-                composable(pillar.route) {
-                    when (pillar) {
-                        Pillar.COCKPIT -> {
-                            val dash = LocalContext.current.applicationContext as DashApp
-                            fun openRideTab(rideId: Long?) {
-                                dash.pendingRideId.value = rideId
-                                navController.navigate(Pillar.RIDE.route) {
-                                    popUpTo(Pillar.COCKPIT.route) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
+            CompositionLocalProvider(LocalSharedScope provides this) {
+                NavHost(
+                    navController = navController,
+                    startDestination = Pillar.COCKPIT.route,
+                    enterTransition = { pillarEnter(motion) },
+                    exitTransition = { pillarExit(motion) },
+                    popEnterTransition = { pillarPopEnter(motion) },
+                    popExitTransition = { pillarPopExit(motion) },
+                ) {
+                    Pillar.entries.forEach { pillar ->
+                        composable(pillar.route) {
+                            CompositionLocalProvider(LocalNavScope provides this) {
+                                when (pillar) {
+                                    Pillar.COCKPIT -> {
+                                        val dash = LocalContext.current.applicationContext as DashApp
+                                        fun openRideTab(rideId: Long?) {
+                                            dash.pendingRideId.value = rideId
+                                            navController.navigate(Pillar.RIDE.route) {
+                                                popUpTo(Pillar.COCKPIT.route) { saveState = true }
+                                                launchSingleTop = true
+                                                restoreState = true
+                                            }
+                                        }
+                                        CockpitScreen(
+                                            onStartRide = {
+                                                navController.navigate(Pillar.JOURNEY.route) {
+                                                    popUpTo(Pillar.COCKPIT.route) { saveState = true }
+                                                    launchSingleTop = true
+                                                    restoreState = true
+                                                }
+                                            },
+                                            onLiveRide = { openRideTab(null) },
+                                            onOpenLastRide = { openRideTab(it) },
+                                            onFuel = { navController.navigate("fuel") },
+                                            onService = { navController.navigate("garage/service") },
+                                            onSettings = { navController.navigate("garage/settings") },
+                                        )
+                                    }
+                                    Pillar.JOURNEY -> JourneyScreen()
+                                    Pillar.RIDE -> RideScreen(
+                                        onOpenExplorer = {
+                                            navController.navigate(Pillar.EXPLORER.route) {
+                                                popUpTo(Pillar.COCKPIT.route) { saveState = true }
+                                                launchSingleTop = true
+                                                restoreState = true
+                                            }
+                                        },
+                                    )
+                                    Pillar.EXPLORER -> ExplorerScreen(
+                                        onOpenRecap = { year -> navController.navigate("explorer/recap/$year") },
+                                        onOpenMonthRecap = { month -> navController.navigate("explorer/recap/${month.year}/${month.monthValue}") },
+                                        onOpenDiscover = { navController.navigate(it.route) },
+                                        onCompare = { a, b -> navController.navigate("explorer/compare/$a/$b") },
+                                    )
+                                    Pillar.GARAGE -> GarageScreen(
+                                        onOpenFuel = { navController.navigate("fuel") },
+                                        onOpenTransfer = { navController.navigate("transfer") },
+                                        onOpenDocuments = { navController.navigate("garage/documents") },
+                                        onOpenService = { navController.navigate("garage/service") },
+                                        onOpenSettings = { navController.navigate("garage/settings") },
+                                        onOpenCosts = { navController.navigate("garage/costs") },
+                                        onOpenPassport = { navController.navigate("garage/passport") },
+                                    )
                                 }
                             }
-                            CockpitScreen(
-                                onStartRide = {
-                                    navController.navigate(Pillar.JOURNEY.route) {
-                                        popUpTo(Pillar.COCKPIT.route) { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                },
-                                onLiveRide = { openRideTab(null) },
-                                onOpenLastRide = { openRideTab(it) },
-                                onFuel = { navController.navigate("fuel") },
-                                onService = { navController.navigate("garage/service") },
-                                onSettings = { navController.navigate("garage/settings") },
-                            )
                         }
-                        Pillar.JOURNEY -> JourneyScreen()
-                        Pillar.RIDE -> RideScreen(
-                            onOpenExplorer = {
-                                navController.navigate(Pillar.EXPLORER.route) {
-                                    popUpTo(Pillar.COCKPIT.route) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
+                    }
+                    screen("fuel") {
+                        FuelLogScreen(onBack = { navController.popBackStack() })
+                    }
+                    screen("transfer") {
+                        TransferRoute(onBack = { navController.popBackStack() })
+                    }
+                    screen("garage/documents") {
+                        DocumentsScreen(onBack = { navController.popBackStack() })
+                    }
+                    screen("garage/service") {
+                        ServiceScreen(onBack = { navController.popBackStack() })
+                    }
+                    screen("garage/costs") {
+                        CostsScreen(onBack = { navController.popBackStack() })
+                    }
+                    screen("garage/passport") {
+                        PassportScreen(onBack = { navController.popBackStack() }, onOpenRide = { openRideFromExplorer(it) })
+                    }
+                    screen("garage/profile") {
+                        OnboardingScreen(firstRun = false, onDone = { pair ->
+                            navController.popBackStack()
+                            if (pair) navController.navigate("garage/settings")
+                        })
+                    }
+                    screen("garage/settings") {
+                        GarageSettingsScreen(
+                            onBack = { navController.popBackStack() },
+                            onOpenProfile = { navController.navigate("garage/profile") },
                         )
-                        Pillar.EXPLORER -> ExplorerScreen(
-                            onOpenRecap = { year -> navController.navigate("explorer/recap/$year") },
-                            onOpenMonthRecap = { month -> navController.navigate("explorer/recap/${month.year}/${month.monthValue}") },
-                            onOpenDiscover = { navController.navigate(it.route) },
-                            onCompare = { a, b -> navController.navigate("explorer/compare/$a/$b") },
+                    }
+                    screen(
+                        route = "explorer/recap/{year}",
+                        arguments = listOf(navArgument("year") { type = NavType.IntType }),
+                    ) { entry ->
+                        RecapScreen(
+                            period = RecapPeriod.Year(entry.arguments?.getInt("year") ?: java.time.Year.now().value),
+                            onBack = { navController.popBackStack() },
                         )
-                        Pillar.GARAGE -> GarageScreen(
-                            onOpenFuel = { navController.navigate("fuel") },
-                            onOpenTransfer = { navController.navigate("transfer") },
-                            onOpenDocuments = { navController.navigate("garage/documents") },
-                            onOpenService = { navController.navigate("garage/service") },
-                            onOpenSettings = { navController.navigate("garage/settings") },
-                            onOpenCosts = { navController.navigate("garage/costs") },
-                            onOpenPassport = { navController.navigate("garage/passport") },
+                    }
+                    screen(Discover.RECORDS.route) {
+                        RecordsScreen(onBack = { navController.popBackStack() }, onOpenRide = { openRideFromExplorer(it) })
+                    }
+                    screen(Discover.YEAR.route) {
+                        YearHeatScreen(onBack = { navController.popBackStack() })
+                    }
+                    screen(Discover.TERRITORY.route) {
+                        TerritoryScreen(onBack = { navController.popBackStack() }, onOpenRide = { openRideFromExplorer(it) })
+                    }
+                    screen(Discover.BADGES.route) {
+                        BadgesScreen(onBack = { navController.popBackStack() })
+                    }
+                    screen(Discover.DNA.route) {
+                        DnaScreen(onBack = { navController.popBackStack() })
+                    }
+                    screen(
+                        route = "explorer/compare/{a}/{b}",
+                        arguments = listOf(
+                            navArgument("a") { type = NavType.LongType },
+                            navArgument("b") { type = NavType.LongType },
+                        ),
+                    ) { entry ->
+                        CompareScreen(
+                            a = entry.arguments?.getLong("a") ?: 0L,
+                            b = entry.arguments?.getLong("b") ?: 0L,
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+                    screen(
+                        route = "explorer/recap/{year}/{month}",
+                        arguments = listOf(
+                            navArgument("year") { type = NavType.IntType },
+                            navArgument("month") { type = NavType.IntType },
+                        ),
+                    ) { entry ->
+                        val now = java.time.YearMonth.now()
+                        RecapScreen(
+                            period = RecapPeriod.Month(
+                                java.time.YearMonth.of(
+                                    entry.arguments?.getInt("year") ?: now.year,
+                                    entry.arguments?.getInt("month") ?: now.monthValue,
+                                ),
+                            ),
+                            onBack = { navController.popBackStack() },
                         )
                     }
                 }
             }
-            composable("fuel") {
-                FuelLogScreen(onBack = { navController.popBackStack() })
-            }
-            composable("transfer") {
-                TransferRoute(onBack = { navController.popBackStack() })
-            }
-            composable("garage/documents") {
-                DocumentsScreen(onBack = { navController.popBackStack() })
-            }
-            composable("garage/service") {
-                ServiceScreen(onBack = { navController.popBackStack() })
-            }
-            composable("garage/costs") {
-                CostsScreen(onBack = { navController.popBackStack() })
-            }
-            composable("garage/passport") {
-                PassportScreen(onBack = { navController.popBackStack() }, onOpenRide = { openRideFromExplorer(it) })
-            }
-            composable("garage/profile") {
-                OnboardingScreen(firstRun = false, onDone = { pair ->
-                    navController.popBackStack()
-                    if (pair) navController.navigate("garage/settings")
-                })
-            }
-            composable("garage/settings") {
-                GarageSettingsScreen(
-                    onBack = { navController.popBackStack() },
-                    onOpenProfile = { navController.navigate("garage/profile") },
-                )
-            }
-            composable(
-                route = "explorer/recap/{year}",
-                arguments = listOf(navArgument("year") { type = NavType.IntType }),
-            ) { entry ->
-                RecapScreen(
-                    period = RecapPeriod.Year(entry.arguments?.getInt("year") ?: java.time.Year.now().value),
-                    onBack = { navController.popBackStack() },
-                )
-            }
-            composable(Discover.RECORDS.route) {
-                RecordsScreen(onBack = { navController.popBackStack() }, onOpenRide = { openRideFromExplorer(it) })
-            }
-            composable(Discover.YEAR.route) {
-                YearHeatScreen(onBack = { navController.popBackStack() })
-            }
-            composable(Discover.TERRITORY.route) {
-                TerritoryScreen(onBack = { navController.popBackStack() }, onOpenRide = { openRideFromExplorer(it) })
-            }
-            composable(Discover.BADGES.route) {
-                BadgesScreen(onBack = { navController.popBackStack() })
-            }
-            composable(Discover.DNA.route) {
-                DnaScreen(onBack = { navController.popBackStack() })
-            }
-            composable(
-                route = "explorer/compare/{a}/{b}",
-                arguments = listOf(
-                    navArgument("a") { type = NavType.LongType },
-                    navArgument("b") { type = NavType.LongType },
-                ),
-            ) { entry ->
-                CompareScreen(
-                    a = entry.arguments?.getLong("a") ?: 0L,
-                    b = entry.arguments?.getLong("b") ?: 0L,
-                    onBack = { navController.popBackStack() },
-                )
-            }
-            composable(
-                route = "explorer/recap/{year}/{month}",
-                arguments = listOf(
-                    navArgument("year") { type = NavType.IntType },
-                    navArgument("month") { type = NavType.IntType },
-                ),
-            ) { entry ->
-                val now = java.time.YearMonth.now()
-                RecapScreen(
-                    period = RecapPeriod.Month(
-                        java.time.YearMonth.of(
-                            entry.arguments?.getInt("year") ?: now.year,
-                            entry.arguments?.getInt("month") ?: now.monthValue,
-                        ),
-                    ),
-                    onBack = { navController.popBackStack() },
-                )
+        }
+    }
+}
+
+/**
+ * A detail screen: shares its bounds with the card that opened it (same key as the route) and
+ * tells the cards inside it which screen change they belong to.
+ */
+private fun NavGraphBuilder.screen(
+    route: String,
+    arguments: List<NamedNavArgument> = emptyList(),
+    content: @Composable (NavBackStackEntry) -> Unit,
+) {
+    composable(route = route, arguments = arguments) { entry ->
+        CompositionLocalProvider(LocalNavScope provides this) {
+            Box(Modifier.fillMaxSize().sharedCard(route).background(Canvas)) {
+                content(entry)
             }
         }
     }

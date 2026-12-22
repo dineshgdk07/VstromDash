@@ -42,8 +42,12 @@
         android:supportsRtl="true"
         android:allowBackup="true"
         android:fullBackupContent="@xml/backup_rules"
-        android:dataExtractionRules="@xml/data_extraction_rules">
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:enableOnBackInvokedCallback="true"
+        tools:targetApi="33">
         <!-- Google's map key, from local.properties at build time. Empty is fine: the map is hidden. -->
+        <!-- Lets on-phone profilers and benchmarks read frame timing from release builds. -->
+        <profileable android:shell="true" tools:targetApi="29" />
         <meta-data
             android:name="com.google.android.geo.API_KEY"
             android:value="${MAPS_API_KEY}" />
