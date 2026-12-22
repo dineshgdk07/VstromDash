@@ -1,5 +1,6 @@
 package dev.gdk.bumblebee.widget
 
+import dev.gdk.bumblebee.ride.distanceKm
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -128,11 +129,7 @@ object HomeWidgets {
     private data class Last(val v: LastRideWidget?, val rideId: Long?) : Data
     private data class Places(val v: PlacesWidget, val queries: List<String>) : Data
 
-    private suspend fun liveKm(app: DashApp): Double? = app.capture.liveSnapshot()?.let { s ->
-        val a = s.odoStartKm
-        val b = s.odoEndKm
-        if (a != null && b != null) (b - a).toDouble() else s.gpsDistanceM / 1000.0
-    }
+    private suspend fun liveKm(app: DashApp): Double? = app.capture.liveSnapshot()?.distanceKm()
 
     private suspend fun load(app: DashApp, kind: HomeWidget): Data {
         val snap = GarageSnapshot.read(app)

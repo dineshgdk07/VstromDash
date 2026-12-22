@@ -39,6 +39,10 @@ import androidx.compose.ui.unit.sp
 import dev.gdk.bumblebee.BuildConfig
 import dev.gdk.bumblebee.DashApp
 import dev.gdk.bumblebee.ble.BikeBridgeService
+import dev.gdk.bumblebee.ble.ConnectionState
+import dev.gdk.bumblebee.data.local.RideSession
+import dev.gdk.bumblebee.data.local.asTicks
+import dev.gdk.bumblebee.ride.DemoRideSource
 import dev.gdk.bumblebee.bike.BikeProfile
 import dev.gdk.bumblebee.dev.AdvancedPrefs
 import dev.gdk.bumblebee.dev.DevLog
@@ -180,6 +184,22 @@ fun AdvancedScreen(onBack: () -> Unit) {
         SectionCard(header = { SectionLabel(text = "Data tools") }) {
             Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 val (demo, unsynced) = junk
+                if (BuildConfig.DEBUG) {
+                    Tool("Record a demo ride", "Saves a made-up ride for testing screens. Demo rides stay out of your totals and records.") {
+                        runTool("Recording demo") {
+                            if (app.connection.value is ConnectionState.Ready) {
+                                "Stop the live bike link before recording a demo."
+                            } else if (app.capture.isRecording) {
+                                "Finish the ride that's recording before recording a demo."
+                            } else {
+                                withContext(Dispatchers.IO) {
+                                    RideSession(app.capture).run(DemoRideSource(startTs = System.currentTimeMillis()).asTicks(), isDemo = true)
+                                }
+                                "Demo ride saved."
+                            }
+                        }
+                    }
+                }
                 Tool(
                     "Delete demo rides",
                     if (demo == 0) "None saved." else "$demo demo ride${plural(demo)} from trying the app.",

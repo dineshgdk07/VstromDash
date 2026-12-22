@@ -1,5 +1,9 @@
 package dev.gdk.bumblebee.ui.ride
 
+import dev.gdk.bumblebee.data.local.toRecord
+import dev.gdk.bumblebee.ride.MonthRecords
+import dev.gdk.bumblebee.ride.distanceKm
+import dev.gdk.bumblebee.data.local.distanceKm
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -7,10 +11,7 @@ import dev.gdk.bumblebee.DashApp
 import dev.gdk.bumblebee.ble.BikeBridgeService
 import dev.gdk.bumblebee.ble.ConnectionState
 import dev.gdk.bumblebee.data.local.RideEntity
-import dev.gdk.bumblebee.data.local.RideSession
-import dev.gdk.bumblebee.data.local.asTicks
 import dev.gdk.bumblebee.ride.CompassCardinal
-import dev.gdk.bumblebee.ride.DemoRideSource
 import dev.gdk.bumblebee.ride.FuelEconomics
 import dev.gdk.bumblebee.ride.Ghost
 import dev.gdk.bumblebee.ride.RideAnalytics
@@ -157,7 +158,6 @@ data class RideUiState(
 
 class RideViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as DashApp
-    private val session = RideSession(app.capture)
     @Volatile private var demoRunning = false
     private var cachedRides: List<RideEntity> = emptyList()
     private var cachedParked: GpsFix? = null
@@ -239,28 +239,6 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
         if (_ui.value.linked || demoRunning) return
         BikeBridgeService.stopGpsRide(getApplication())
         viewModelScope.launch { refreshArchive() }
-    }
-
-    fun startDemo() {
-        if (demoRunning || _ui.value.phase == RidePhase.LIVE) return
-        if (app.connection.value is ConnectionState.Ready) {
-            _ui.value = _ui.value.copy(status = "Stop the live bike link before running a demo.")
-            return
-        }
-        viewModelScope.launch {
-            demoRunning = true
-            _ui.value = _ui.value.copy(demoRunning = true, status = "Capturing demo ride…")
-            try {
-                withContext(Dispatchers.IO) {
-                    session.run(DemoRideSource(startTs = System.currentTimeMillis()).asTicks(), isDemo = true)
-                }
-            } catch (e: Exception) {
-                _ui.value = _ui.value.copy(status = e.message ?: "Demo ride failed")
-            } finally {
-                demoRunning = false
-                refreshArchive()
-            }
-        }
     }
 
     fun openRide(id: Long) {
@@ -402,13 +380,17 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
         val pb = maxOf(cachedPb, live?.maxSpeedKmh ?: 0)
         val rows = cachedRides.map { it.toRow(pb, monthLongest) }
         val last = cachedRides.firstOrNull()
-        val headlineSource = live?.toInsight(now) ?: last?.toInsight()
-        val headline = headlineSource?.let { RideInsights.headline(it, pb, monthLongest) }
+        // A live ride is in this month; the last finished ride is judged against its own month.
+        val headline = when {
+            live != null -> RideInsights.headline(live.toInsight(now), pb, monthLongest)
+            last != null -> RideInsights.headline(last.toInsight(), pb, monthLongestFor(last))
+            else -> null
+        }
         val detail = openRideId?.let { id ->
             if (cachedDetailId == id) cachedDetail
             else {
                 val entity = cachedRides.find { it.id == id } ?: withContext(Dispatchers.IO) { app.capture.rideById(id) }
-                cachedDetail = entity?.let { buildDetail(it, pb, monthLongest) }
+                cachedDetail = entity?.let { buildDetail(it, pb, monthLongestFor(it)) }
                 cachedDetailId = id
                 cachedDetail
             }
@@ -438,6 +420,12 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
             detail = detail,
         )
     }
+
+    /** The longest ride in the month [ride] was ridden in, counting [ride] itself. */
+    private fun monthLongestFor(ride: RideEntity): Double = maxOf(
+        MonthRecords.longestKm(cachedRides.map { it.toRecord() }, ride.startTs, ZoneId.systemDefault()),
+        ride.km(),
+    )
 
     private suspend fun buildDetail(entity: RideEntity, pb: Int, monthLongest: Double): RideDetail {
         val input = entity.toInsight()
@@ -680,19 +668,9 @@ private fun pauseStopLines(segments: List<dev.gdk.bumblebee.data.local.RideSegme
     }
 }
 
-private fun distanceKm(live: RideAggregates): Double {
-    val odo = live.odoEndKm
-    val start = live.odoStartKm
-    if (odo != null && start != null) return (odo - start).toDouble()
-    return live.gpsDistanceM / 1000.0
-}
+private fun distanceKm(live: RideAggregates): Double = live.distanceKm()
 
-private fun RideEntity.km(): Double {
-    val s = odoStartKm
-    val e = odoEndKm
-    if (s != null && e != null) return (e - s).toDouble()
-    return gpsDistanceM / 1000.0
-}
+private fun RideEntity.km(): Double = distanceKm()
 
 private fun RideEntity.toInsight() = RideInsightInput(
     startTs = startTs,

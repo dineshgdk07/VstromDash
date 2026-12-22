@@ -1,5 +1,6 @@
 package dev.gdk.bumblebee.ui.explorer
 
+import dev.gdk.bumblebee.data.local.distanceKm
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -210,9 +211,4 @@ internal fun chennaiDelhiLine(km: Double): String {
 
 internal fun kmText(km: Double): String = "%,.0f".format(km)
 
-private fun RideEntity.km(): Double {
-    val start = odoStartKm
-    val end = odoEndKm
-    if (start != null && end != null) return (end - start).toDouble()
-    return gpsDistanceM / 1000.0
-}
+private fun RideEntity.km(): Double = distanceKm()

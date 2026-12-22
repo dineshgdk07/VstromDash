@@ -24,7 +24,9 @@ import dev.gdk.bumblebee.ride.JourneyDetector
 import dev.gdk.bumblebee.ride.JourneyRide
 import dev.gdk.bumblebee.ride.JourneySuggestion
 import dev.gdk.bumblebee.ride.RideAggregates
+import dev.gdk.bumblebee.ride.RideDistance
 import dev.gdk.bumblebee.ride.RideRecord
+import dev.gdk.bumblebee.ride.distanceKm
 import dev.gdk.bumblebee.ride.RideRecorder
 import dev.gdk.bumblebee.ride.RouteClustering
 import dev.gdk.bumblebee.ride.RouteLeaderboard
@@ -721,12 +723,7 @@ class RideCaptureRepository(private val db: BumblebeeDb) {
         val climb = ride.climbM ?: TrackInsights.elevationGainM(trackFixes(ride.id))?.also { gain ->
             db.rideDao().update(ride.copy(climbM = gain))
         }
-        val km = when {
-            ride.odoStartKm != null && ride.odoEndKm != null && ride.odoEndKm >= ride.odoStartKm ->
-                (ride.odoEndKm - ride.odoStartKm).toDouble()
-            else -> ride.gpsDistanceM / 1000.0
-        }
-        return HighlightStats(km, ride.maxSpeedKmh, climb, ride.movingSec)
+        return HighlightStats(ride.distanceKm(), ride.maxSpeedKmh, climb, ride.movingSec)
     }
 
     private suspend fun trackFixes(rideId: Long): List<GpsFix> =
@@ -879,18 +876,20 @@ class RideCaptureRepository(private val db: BumblebeeDb) {
     )
 
     suspend fun todayStats(now: Long = System.currentTimeMillis()): TodayStats = serial {
-        val date = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate().toString()
-        val rollup = db.rollupDao().byDate(date)
-        var km = rollup?.km ?: 0.0
-        var moving = rollup?.movingSec ?: 0
-        var rides = rollup?.rides ?: 0
-        var maxS = rollup?.maxSpeedKmh ?: 0
+        // Read from the rides themselves, like the Ride and Explorer tabs, so every "today" agrees.
+        // The cached daily rollup can lag behind a merge, split, import or the distance rule.
+        val zone = ZoneId.systemDefault()
+        val day = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val from = day.atStartOfDay(zone).toInstant().toEpochMilli()
+        val to = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val finished = db.rideDao().finishedBetween(from, to)
+        var km = finished.sumOf { it.distanceKm() }
+        var moving = finished.sumOf { it.movingSec }
+        val rides = finished.size
+        var maxS = finished.maxOfOrNull { it.maxSpeedKmh } ?: 0
         if (recorder.isActive) {
             val live = recorder.snapshot(now)
-            val odo = live.odoEndKm
-            val start = live.odoStartKm
-            if (odo != null && start != null) km += (odo - start).toDouble()
-            else km += live.gpsDistanceM / 1000.0
+            km += live.distanceKm()
             moving += live.movingSec
             maxS = maxOf(maxS, live.maxSpeedKmh)
         }
@@ -949,7 +948,7 @@ class RideCaptureRepository(private val db: BumblebeeDb) {
         if (ride.isDemo) return
         val date = Instant.ofEpochMilli(ride.startTs)
             .atZone(ZoneId.systemDefault()).toLocalDate().toString()
-        val km = ride.odoDeltaKm() ?: (ride.gpsDistanceM / 1000.0)
+        val km = ride.distanceKm()
         val barsUsed = maxOf(0, (ride.fuelBarsStart ?: 0) - (ride.fuelBarsEnd ?: 0))
         val prev = db.rollupDao().byDate(date)
         db.rollupDao().upsert(
@@ -1171,7 +1170,7 @@ class RideCaptureRepository(private val db: BumblebeeDb) {
         val finished = db.rideDao().finishedNewestFirst().filter { !it.isDemo }
         for (date in dates) {
             val day = finished.filter { dateOf(it.startTs) == date }
-            val km = day.sumOf { it.odoDeltaKm() ?: (it.gpsDistanceM / 1000.0) }
+            val km = day.sumOf { it.distanceKm() }
             db.rollupDao().upsert(
                 DailyRollupEntity(
                     date = date,
@@ -1204,13 +1203,9 @@ class RideCaptureRepository(private val db: BumblebeeDb) {
         return if (kids.isEmpty()) listOf(rideId) else listOf(rideId) + kids.map { it.id }
     }
 
-    private fun RideEntity.km(): Double = odoDeltaKm() ?: (gpsDistanceM / 1000.0)
+    private fun RideEntity.km(): Double = distanceKm()
 
-    private fun RideEntity.odoDeltaKm(): Double? {
-        val s = odoStartKm ?: return null
-        val e = odoEndKm ?: return null
-        return (e - s).toDouble()
-    }
+    private fun RideEntity.odoDeltaKm(): Double? = RideDistance.odoKm(odoStartKm, odoEndKm, elapsedMs())
 
     private fun mergedName(startTs: Long, odoStart: Int?, odoEnd: Int?): String {
         val day = Instant.ofEpochMilli(startTs).atZone(ZoneId.systemDefault()).dayOfWeek
@@ -1230,9 +1225,11 @@ private fun FuelEventEntity.toFill() = FuelFill(
     outlierConfirmed = outlierConfirmed,
 )
 
-fun RideEntity.toRecord(): RideRecord {
-    val s = odoStartKm
-    val e = odoEndKm
-    val km = if (s != null && e != null) (e - s).toDouble() else gpsDistanceM / 1000.0
-    return RideRecord(id = id, startTs = startTs, endTs = endTs, km = km, movingSec = movingSec, maxSpeedKmh = maxSpeedKmh)
-}
+fun RideEntity.toRecord(): RideRecord =
+    RideRecord(id = id, startTs = startTs, endTs = endTs, km = distanceKm(), movingSec = movingSec, maxSpeedKmh = maxSpeedKmh)
+
+/** How long the ride lasted, or null while it is still open. */
+internal fun RideEntity.elapsedMs(): Long? = endTs?.minus(startTs)?.takeIf { it > 0 }
+
+/** How far this ride went. The single source for every screen; see [RideDistance]. */
+fun RideEntity.distanceKm(): Double = RideDistance.km(odoStartKm, odoEndKm, gpsDistanceM, elapsedMs())

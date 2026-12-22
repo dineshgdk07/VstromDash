@@ -62,7 +62,7 @@ object FuelMonth {
         val km = fills.mapNotNull { it.kmSincePrevFill }.takeIf { it.isNotEmpty() }?.sum()
         val economy = fills.filter { it.kmSincePrevFill != null && (it.litres ?: 0.0) > 0 }
         val kmPerL = economy.takeIf { it.isNotEmpty() }?.let { f -> f.sumOf { it.kmSincePrevFill!!.toDouble() } / f.sumOf { it.litres!! } }
-        val costed = fills.filter { it.kmSincePrevFill != null && (it.rupees ?: 0.0) > 0 }
+        val costed = fills.filter { (it.kmSincePrevFill ?: 0) > 0 && (it.rupees ?: 0.0) > 0 }
         val rupeesPerKm = costed.takeIf { it.isNotEmpty() }?.let { f -> f.sumOf { it.rupees!! } / f.sumOf { it.kmSincePrevFill!!.toDouble() } }
         val best = fills.filter { it.tankKmPerL != null }.maxByOrNull { it.tankKmPerL!! }
         return FuelMonthInsights(
