@@ -212,7 +212,7 @@ object HomeWidgets {
                     Last(null, null)
                 } else {
                     val fact = last.toFact()
-                    val track = TrackPlot.downsample(app.capture.trackForRide(last.id), 160)
+                    val track = TrackPlot.downsample(app.capture.previewFor(last.id).points, 160)
                     val day = Instant.ofEpochMilli(last.startTs).atZone(zone).format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH))
                     Last(
                         LastRideWidget(fact.label, day, fact.km, fact.movingSec / 60, fact.maxSpeedKmh, WidgetArt.normalise(track.map { it.lat to it.lng })),

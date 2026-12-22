@@ -27,4 +27,15 @@ data class TransferUi(
     val step: String? = null,
     val progress: Float? = null,
     val lines: List<LogLine> = emptyList(),
+    /** The weekly backup to a folder; shown on the pack view. */
+    val auto: AutoBackupUi? = null,
+)
+
+/** The weekly backup: where it saves, how it went last, and what older files the folder holds. */
+data class AutoBackupUi(
+    val on: Boolean,
+    val folder: String?,
+    val line: String,
+    val olderFiles: Int = 0,
+    val olderBytes: Long = 0L,
 )

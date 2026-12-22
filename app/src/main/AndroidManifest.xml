@@ -58,6 +58,10 @@
         </activity>
         <!-- Renders ride videos in the background; mediaProcessing on Android 15+, dataSync before. -->
         <service
+            android:name=".upkeep.UpkeepJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service
             android:name=".video.VideoExportService"
             android:exported="false"
             android:foregroundServiceType="dataSync|mediaProcessing" />

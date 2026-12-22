@@ -5,4 +5,12 @@
 -->
 <full-backup-content>
     <exclude domain="sharedpref" path="bumblebee_nav.xml" />
+    <!--
+      The ride database outgrows Android's 25 MB backup limit within weeks, and then Android skips
+      the whole app, settings included. Leave it out so settings keep backing up; rides go in the
+      app's own packs (Transfer).
+    -->
+    <exclude domain="database" path="bumblebee.db" />
+    <exclude domain="database" path="bumblebee.db-wal" />
+    <exclude domain="database" path="bumblebee.db-shm" />
 </full-backup-content>

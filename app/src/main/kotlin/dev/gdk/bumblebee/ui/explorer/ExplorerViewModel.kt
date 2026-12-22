@@ -233,9 +233,7 @@ class ExplorerViewModel(application: Application) : AndroidViewModel(application
             val fastest = MonthRecords.fastestRide(monthRecords, monthStart, zone)?.let { ride ->
                 FastestRide(ride.id, dayLabel.format(Instant.ofEpochMilli(ride.startTs)), ride.maxSpeedKmh, ride.km)
             }
-            val tracks = monthRides.associate { ride ->
-                ride.id to TrackPlot.downsample(app.capture.trackForRide(ride.id), 32)
-            }
+            val tracks = app.capture.previewTracks(monthRides.map { it.id }, 32)
             val monthDays = monthRides.map { dateOf(it.startTs) }.toSet().size
             val day = if (selected != null) {
                 val title = DateTimeFormatter.ofPattern("EEEE d MMM")

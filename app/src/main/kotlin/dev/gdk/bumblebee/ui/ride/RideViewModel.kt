@@ -295,10 +295,7 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
                 cachedLastTimeline = RideTimeline.empty()
                 cachedLastTrackRideId = null
             }
-            cachedThumbs = recentIds.associateWith { id ->
-                val track = if (id == cachedLastTrackRideId) cachedLastTrack else app.capture.trackForRide(id)
-                TrackPlot.downsample(track, 32)
-            }
+            cachedThumbs = app.capture.previewTracks(recentIds, 32)
             val eco = app.capture.bikeEconomics(app.latestTelemetry.value?.fuelBars)
             cachedRange = eco.rangeKm
             cachedTankKmPerL = eco.tankKmPerL
@@ -319,12 +316,12 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
             val track = app.capture.trackForRide(rideId)
             if (ghostRideId != rideId && track.isNotEmpty()) {
                 val start = track.first()
-                ghostTracks = cachedRides.filter { !it.isDemo && it.mergedIntoId == null }.take(40).mapNotNull { ride ->
-                    val past = app.capture.trackForRide(ride.id)
-                    val first = past.firstOrNull() ?: return@mapNotNull null
-                    val near = dev.gdk.bumblebee.ride.Geo.haversineMeters(first.lat, first.lng, start.lat, start.lng) <= 400.0
-                    if (near) ride.id to TrackPlot.downsample(past, 600) else null
-                }.toMap()
+                // Earlier rides from their map previews (with times), not their full tracks.
+                val earlier = cachedRides.filter { !it.isDemo && it.mergedIntoId == null }.take(40).map { it.id }
+                ghostTracks = app.capture.previewTracks(earlier).filterValues { past ->
+                    val first = past.firstOrNull() ?: return@filterValues false
+                    dev.gdk.bumblebee.ride.Geo.haversineMeters(first.lat, first.lng, start.lat, start.lng) <= 400.0
+                }
                 ghostRideId = rideId
             }
             LiveExtras(
@@ -340,8 +337,7 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
         cachedClusters?.let { return it }
         val built = withContext(Dispatchers.IO) {
             val rides = cachedRides.filter { !it.isDemo }.take(50)
-            val tracks = rides.associate { it.id to TrackSimplify.douglasPeucker(app.capture.trackForRide(it.id)) }
-            RouteClustering.cluster(rides.map { it.id }, tracks)
+            app.capture.routeClusters(rides.map { it.id })
                 .filter { it.clusterId != RouteClustering.UNTRACKED }
                 .flatMap { c -> c.rideIds.map { it to c.clusterId } }
                 .toMap()

@@ -335,48 +335,7 @@ private fun TransferRoute(onBack: () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as DashApp
     val scope = rememberCoroutineScope()
-    val repository = remember {
-        val widget = object : WidgetStore {
-            override fun read(): SnapshotWidget {
-                val snap = GarageSnapshot.read(context)
-                return SnapshotWidget(
-                    fuelBars = snap.fuelBars,
-                    rangeKm = snap.rangeKm,
-                    serviceDueKm = snap.serviceDueKm,
-                    alert = snap.alert,
-                    todayKm = snap.todayKm,
-                    lastRideKm = snap.lastRideKm,
-                    lastRideLabel = snap.lastRideLabel,
-                    linked = snap.linked,
-                    open = snap.open,
-                    atMs = snap.atMs,
-                )
-            }
-
-            override fun write(widget: SnapshotWidget) {
-                GarageSnapshot.write(
-                    context,
-                    widget.fuelBars,
-                    widget.rangeKm,
-                    widget.serviceDueKm,
-                    widget.alert,
-                    widget.todayKm,
-                    widget.lastRideKm,
-                    widget.lastRideLabel,
-                    widget.linked,
-                    widget.open,
-                )
-            }
-        }
-        TransferRepository(
-            SnapshotArchive(app.database, File(context.filesDir, "garage")),
-            app.prefs,
-            widget,
-            BuildConfig.BUILD_TYPE,
-            spoolDir = File(context.cacheDir, "import-scans"),
-            extras = dev.gdk.bumblebee.transfer.AndroidAppExtras(context),
-        )
-    }
+    val repository = remember { dev.gdk.bumblebee.transfer.appTransferRepository(app) }
     val model: TransferViewModel = viewModel(
         factory = object : ViewModelProvider.Factory {
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -397,18 +356,90 @@ private fun TransferRoute(onBack: () -> Unit) {
             known = true,
         )
     }
-    LaunchedEffect(Unit) { loadPack() }
+    val autoBackup = remember { dev.gdk.bumblebee.transfer.AutoBackup(app, repository, backupPrefs) }
+    val folderRestore = remember { dev.gdk.bumblebee.transfer.FolderRestore(app, repository) }
+    // A restore from a folder waiting on the rider's clash answer: the add-on still to bring in.
+    val chain = remember { mutableStateOf<dev.gdk.bumblebee.transfer.FolderRestore.Pending?>(null) }
+    suspend fun loadAuto() {
+        val ui = withContext(Dispatchers.IO) { weeklyBackupUi(app, backupPrefs, autoBackup) }
+        model.onAutoLoaded(ui)
+    }
+    LaunchedEffect(Unit) {
+        loadPack()
+        loadAuto()
+    }
     val events = dev.gdk.bumblebee.transfer.TransferEvents { text, fraction -> model.onStep(text, fraction) }
     LaunchedEffect(model) {
         model.commits.collect { overwrite ->
             val bundle = model.pending ?: return@collect
             model.onStep(if (overwrite) "Bringing it in, replacing what clashed" else "Bringing it in, keeping what's here", null)
             try {
-                val done = withContext(Dispatchers.IO) { repository.commit(bundle, overwrite, events) }
+                val pending = chain.value
+                chain.value = null
+                val done = withContext(Dispatchers.IO) {
+                    if (pending != null) folderRestore.finish(bundle, pending, overwrite, events) else repository.commit(bundle, overwrite, events)
+                }
                 model.onCommitted(done)
             } catch (error: Exception) {
                 model.onCommitFailed(error.message ?: error.javaClass.simpleName)
             }
+        }
+    }
+    fun backupNow() {
+        scope.launch {
+            model.onStarted("Packing for the backup folder")
+            val out = withContext(Dispatchers.IO) {
+                autoBackup.run(System.currentTimeMillis(), changesSinceLast = 1, force = true, events = events)
+            }
+            when (out) {
+                is dev.gdk.bumblebee.transfer.AutoBackup.Outcome.Saved -> {
+                    model.onExported(out.bytes, out.name)
+                    model.onBackupSaved()
+                }
+                is dev.gdk.bumblebee.transfer.AutoBackup.Outcome.Failed -> model.onExportFailed(out.why)
+                is dev.gdk.bumblebee.transfer.AutoBackup.Outcome.Skipped -> model.onExportFailed(out.why)
+            }
+            loadAuto()
+        }
+    }
+    fun restoreFrom(tree: android.net.Uri) {
+        scope.launch {
+            model.onStarted("Bringing in from the backup folder")
+            try {
+                when (val opened = withContext(Dispatchers.IO) { folderRestore.open(tree, events) }) {
+                    is dev.gdk.bumblebee.transfer.FolderRestore.Opened.Failed -> model.onCommitFailed(opened.message)
+                    is dev.gdk.bumblebee.transfer.FolderRestore.Opened.Ready -> {
+                        opened.names.forEach { model.onStep("Found $it", null) }
+                        when (val result = opened.result) {
+                            is BringIn.Ready -> {
+                                model.onInspected(result)
+                                val done = withContext(Dispatchers.IO) { folderRestore.finish(result.bundle, opened.pending, false, events) }
+                                model.onCommitted(done)
+                            }
+                            is BringIn.Held -> {
+                                chain.value = opened.pending
+                                model.onInspected(result)
+                            }
+                            is BringIn.Failed -> model.onInspected(result)
+                        }
+                    }
+                }
+            } catch (error: Throwable) {
+                model.onCommitFailed(error.message ?: error.javaClass.simpleName)
+            }
+        }
+    }
+    // What the folder picker is for: weekly backups, or a restore.
+    val folderFor = remember { mutableStateOf("backup") }
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val flags = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        runCatching { context.contentResolver.takePersistableUriPermission(uri, flags) }
+        if (folderFor.value == "restore") {
+            restoreFrom(uri)
+        } else {
+            backupPrefs.folderUri = uri.toString()
+            backupNow()
         }
     }
     // A zip, so file managers and cloud drives treat it as a normal file rather than ".bin".
@@ -463,6 +494,71 @@ private fun TransferRoute(onBack: () -> Unit) {
         onBack = onBack,
         onSave = { save.launch("bumblebee-backup-$stamp.zip") },
         onOpen = { open.launch(arrayOf("*/*")) },
+        folder = dev.gdk.bumblebee.ui.transfer.FolderActions(
+            pick = {
+                folderFor.value = "backup"
+                pickFolder.launch(null)
+            },
+            backupNow = ::backupNow,
+            turnOff = {
+                backupPrefs.turnOff()
+                scope.launch { loadAuto() }
+            },
+            restore = {
+                folderFor.value = "restore"
+                pickFolder.launch(null)
+            },
+            deleteOlder = {
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        val folder = autoBackup.folder() ?: return@withContext
+                        val entries = runCatching { folder.list() }.getOrDefault(emptyList())
+                        val old = dev.gdk.bumblebee.snapshot.BackupChain.superseded(entries.map { it.name }).toSet()
+                        entries.filter { it.name in old }.forEach { folder.delete(it.uri) }
+                    }
+                    loadAuto()
+                }
+            },
+        ),
+    )
+}
+
+/** The weekly backup card's state: the folder, the last save, and older files it could tidy. */
+private fun weeklyBackupUi(
+    app: DashApp,
+    prefs: dev.gdk.bumblebee.transfer.BackupPrefs,
+    auto: dev.gdk.bumblebee.transfer.AutoBackup,
+): dev.gdk.bumblebee.ui.transfer.AutoBackupUi {
+    val folder = auto.folder()
+        ?: return dev.gdk.bumblebee.ui.transfer.AutoBackupUi(
+            on = false,
+            folder = null,
+            line = "Off. Choose a folder and the app saves a full pack there, then a small add-on each week " +
+                "while the phone charges. Pick a folder off the phone if your file picker offers one (a cloud app " +
+                "or SD card); a folder on the phone won't survive losing it.",
+        )
+    val name = runCatching { folder.label() }.getOrNull() ?: "your folder"
+    val entries = runCatching { folder.list() }.getOrNull()
+    val older = entries?.let { list ->
+        val old = dev.gdk.bumblebee.snapshot.BackupChain.superseded(list.map { it.name }).toSet()
+        list.filter { it.name in old }
+    }.orEmpty()
+    val last = prefs.lastAutoMs?.let {
+        dev.gdk.bumblebee.snapshot.BackupNudge.ago(it, System.currentTimeMillis(), java.time.ZoneId.systemDefault())
+    }
+    val note = prefs.lastAutoNote
+    val line = buildString {
+        append("Saves to $name every week while charging.")
+        if (last != null) append(" Last save $last.")
+        if (note != null) append(" $note.")
+        if (entries == null) append(" The app can't open the folder now; choose it again.")
+    }
+    return dev.gdk.bumblebee.ui.transfer.AutoBackupUi(
+        on = true,
+        folder = name,
+        line = line,
+        olderFiles = older.size,
+        olderBytes = older.sumOf { it.bytes.coerceAtLeast(0L) },
     )
 }
 
