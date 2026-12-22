@@ -11,7 +11,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -42,9 +46,15 @@ fun ChunkyDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        // Settles in from 92% with the scrim fading behind it, so the dialog reads as rising
+        // out of the screen it belongs to. One spring, read in the layer only.
+        val animate = motionAnimationsEnabled()
+        val enter = remember { Animatable(if (animate) 0f else 1f) }
+        LaunchedEffect(Unit) { if (animate) enter.animateTo(1f, MotionSpecs.settle()) }
         Box(
             Modifier
                 .fillMaxSize()
+                .graphicsLayer { alpha = enter.value.coerceIn(0f, 1f) }
                 .background(Scrim)
                 .clickable(
                     interactionSource = MutableInteractionSource(),
@@ -57,6 +67,11 @@ fun ChunkyDialog(
                 Modifier
                     .padding(horizontal = 40.dp)
                     .fillMaxWidth()
+                    .graphicsLayer {
+                        val scale = 0.92f + 0.08f * enter.value
+                        scaleX = scale
+                        scaleY = scale
+                    }
                     .clickable(
                         interactionSource = MutableInteractionSource(),
                         indication = null,

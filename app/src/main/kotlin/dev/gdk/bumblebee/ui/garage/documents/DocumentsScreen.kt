@@ -1,5 +1,6 @@
 package dev.gdk.bumblebee.ui.garage.documents
 
+import dev.gdk.bumblebee.ui.components.StatusHaptics
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -100,6 +101,7 @@ fun DocumentsScreen(
     model: DocumentsViewModel = viewModel(),
 ) {
     val state by model.ui.collectAsStateWithLifecycle()
+    StatusHaptics(state.status)
     val context = LocalContext.current
     var filter by remember { mutableStateOf<String?>(null) }
     var detailId by remember { mutableStateOf<Long?>(null) }

@@ -1,5 +1,6 @@
 package dev.gdk.bumblebee.ui.garage
 
+import dev.gdk.bumblebee.ui.components.StatusHaptics
 import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -97,6 +98,7 @@ fun ServiceScreen(
     model: ServiceViewModel = viewModel(),
 ) {
     val state by model.ui.collectAsStateWithLifecycle()
+    StatusHaptics(state.status)
     val context = LocalContext.current
     var tab by remember { mutableStateOf(ServiceTab.Plans) }
     var detailId by remember { mutableStateOf<Long?>(null) }
