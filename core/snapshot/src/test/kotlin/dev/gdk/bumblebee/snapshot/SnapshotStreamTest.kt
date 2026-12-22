@@ -134,6 +134,9 @@ class SnapshotStreamTest {
         digest.update(entries.getValue("prefs.json"))
         entries["settings.json"]?.let { digest.update(it) }
         val manifest = JSONObject(String(entries.getValue("manifest.json"), Charsets.UTF_8))
+        // Written the way a format 1 pack was: no pack kind, so the checksum covers the entries alone.
+        manifest.remove("pack")
+        manifest.put("format", 1)
         manifest.put("sha256", digest.digest().joinToString("") { "%02x".format(it) })
         entries["manifest.json"] = manifest.toString().toByteArray(Charsets.UTF_8)
         val out = ByteArrayOutputStream()

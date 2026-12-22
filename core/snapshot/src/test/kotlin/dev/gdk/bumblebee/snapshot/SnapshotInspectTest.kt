@@ -26,7 +26,7 @@ class SnapshotInspectTest {
 
     @Test
     fun `newer format is rejected`() {
-        val verdict = inspectManifest(goodManifest().copy(format = 2), "abc", goodManifest().counts)
+        val verdict = inspectManifest(goodManifest().copy(format = SnapshotFormat.FORMAT + 1), "abc", goodManifest().counts)
         assertEquals("This file was made by a newer app.", (verdict as SnapshotVerdict.Rejected).message)
     }
 

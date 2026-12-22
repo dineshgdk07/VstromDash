@@ -113,6 +113,36 @@ class SnapshotPlanTest {
         assertEquals("A paper is missing its scan.", issues.single().message)
         assertEquals("files/rc.pdf", issues.single().log)
     }
+
+    @Test
+    fun `an add-on after its full pack takes its newer copy of what the full pack added`() {
+        val before = bundle()
+        val base = bundle(rides = listOf(ride(id = 1, startTs = 10)), fuel = listOf(fuel(1, 100, 1000, "REFUEL")))
+        // The phone after the full pack: the ride and fill are here now, under new ids.
+        val here = bundle(rides = listOf(ride(id = 50, startTs = 10)), fuel = listOf(fuel(60, 100, 1000, "REFUEL")))
+        val addOn = bundle(
+            rides = listOf(ride(id = 1, startTs = 10), ride(id = 2, startTs = 20)),
+            fuel = listOf(fuel(1, 100, 1000, "REFUEL")),
+        )
+        assertEquals(1, base.rides.size)
+        val plan = planChainApply(addOn, here, before, overwriteClashes = false)
+        assertTrue("nothing the rider must choose", plan.clashes.isEmpty())
+        assertEquals(RowAction.REPLACE, plan.rides.first { it.sourceId == 1L }.action)
+        assertEquals(RowAction.ADD, plan.rides.first { it.sourceId == 2L }.action)
+        assertEquals(RowAction.REPLACE, plan.fuels.single().action)
+    }
+
+    @Test
+    fun `an add-on still asks before replacing what was on the phone before the restore`() {
+        val before = bundle(rides = listOf(ride(id = 9, startTs = 10)))
+        val here = before
+        val addOn = bundle(rides = listOf(ride(id = 1, startTs = 10)))
+        val kept = planChainApply(addOn, here, before, overwriteClashes = false)
+        assertEquals(1, kept.clashes.size)
+        assertEquals(RowAction.KEEP, kept.rides.single().action)
+        val replaced = planChainApply(addOn, here, before, overwriteClashes = true)
+        assertEquals(RowAction.REPLACE, replaced.rides.single().action)
+    }
 }
 
 private fun ride(id: Long, startTs: Long, remoteId: String? = null, state: String = "FINISHED") =

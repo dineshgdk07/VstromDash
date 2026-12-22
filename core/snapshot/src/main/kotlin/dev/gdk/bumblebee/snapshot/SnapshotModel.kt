@@ -2,8 +2,9 @@ package dev.gdk.bumblebee.snapshot
 
 object SnapshotFormat {
     const val MAGIC = "bumblebee-snapshot"
-    const val FORMAT = 1
-    const val APP_SCHEMA = 11
+    /** 2: the manifest says whether a pack is full or a weekly add-on (see [PackInfo]). */
+    const val FORMAT = 2
+    const val APP_SCHEMA = 12
     const val EXTENSION = "bbpack"
 }
 
@@ -254,7 +255,33 @@ data class SnapshotBundle(
      * the rows in [telemetry] and [tracks].
      */
     val heavy: HeavyRows? = null,
+    /** Full pack, or a weekly add-on that leans on one; see [PackInfo]. */
+    val pack: PackInfo = PackInfo(),
 )
+
+/**
+ * What kind of pack this is. A full pack holds everything. A weekly add-on holds every small
+ * table in full (so renames, fuel edits and papers are current) but leaves out the tracks and bike
+ * data of [lightRides] and the scans in [baseFiles], which its full pack ([chainId]) already holds.
+ * Restoring is the full pack, then its newest add-on.
+ */
+data class PackInfo(
+    val kind: String = KIND_FULL,
+    val chainId: String? = null,
+    /** When the full pack this add-on leans on was made. */
+    val baseExportedAt: Long? = null,
+    /** Rides (by their id in this pack) whose tracks and bike data are only in the full pack. */
+    val lightRides: Set<Long> = emptySet(),
+    /** Scans (relative paths) left out because the full pack has them. */
+    val baseFiles: Set<String> = emptySet(),
+) {
+    val isAddOn: Boolean get() = kind == KIND_ADDON
+
+    companion object {
+        const val KIND_FULL = "full"
+        const val KIND_ADDON = "addon"
+    }
+}
 
 /** Rows handed over one at a time; close it when done so the file or database cursor is freed. */
 interface RowCursor<out T> : Iterator<T>, java.io.Closeable
@@ -324,4 +351,5 @@ data class SnapshotManifest(
     val buildType: String,
     val counts: Map<String, Int>,
     val sha256: String,
+    val pack: PackInfo = PackInfo(),
 )
