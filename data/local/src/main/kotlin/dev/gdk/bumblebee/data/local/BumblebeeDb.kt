@@ -19,8 +19,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         BikeDocumentEntity::class,
         MaintenancePlanEntity::class,
         RideSegmentEntity::class,
+        TrackPreviewEntity::class,
     ],
-    version = 11,
+    version = 12,
     exportSchema = true,
 )
 abstract class BumblebeeDb : RoomDatabase() {
@@ -34,6 +35,7 @@ abstract class BumblebeeDb : RoomDatabase() {
     abstract fun documentDao(): DocumentDao
     abstract fun planDao(): PlanDao
     abstract fun segmentDao(): SegmentDao
+    abstract fun previewDao(): PreviewDao
 
     companion object {
         private const val DB_NAME = "bumblebee.db"
@@ -165,6 +167,24 @@ abstract class BumblebeeDb : RoomDatabase() {
             }
         }
 
+        /**
+         * Map previews for each ride (filled in later, in the background), a mark for rides whose
+         * old track has been thinned, and no more time-only indexes on the two big tables: nothing
+         * needs them that the (rideId, ts) index can't do, and they were about a sixth of the file.
+         */
+        private val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `track_previews` (`rideId` INTEGER NOT NULL, `version` INTEGER NOT NULL, " +
+                        "`sourcePoints` INTEGER NOT NULL, `points` BLOB NOT NULL, `cells` BLOB NOT NULL, " +
+                        "`startLat` REAL, `startLng` REAL, PRIMARY KEY(`rideId`))",
+                )
+                db.execSQL("ALTER TABLE rides ADD COLUMN trackThinned INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("DROP INDEX IF EXISTS `index_track_points_ts`")
+                db.execSQL("DROP INDEX IF EXISTS `index_telemetry_samples_ts`")
+            }
+        }
+
         internal fun markOldFormFills(db: SupportSQLiteDatabase, zone: java.time.ZoneId) {
             val untimed = mutableListOf<Long>()
             db.query("SELECT id, ts, source, type FROM fuel_events WHERE source = 'RIDER' AND type = 'REFUEL'").use { c ->
@@ -177,7 +197,7 @@ abstract class BumblebeeDb : RoomDatabase() {
 
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8,
-            MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11,
+            MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12,
         )
 
         fun create(context: Context): BumblebeeDb =

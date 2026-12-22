@@ -25,6 +25,9 @@ interface RideDao {
     suspend fun delete(id: Long)
     @Query("SELECT * FROM rides WHERE mergedIntoId = :parentId ORDER BY startTs")
     suspend fun childrenOf(parentId: Long): List<RideEntity>
+
+    @Query("SELECT * FROM rides WHERE mergedIntoId IN (:parentIds)")
+    suspend fun childrenOfAny(parentIds: List<Long>): List<RideEntity>
     @Query("SELECT MAX(maxSpeedKmh) FROM rides WHERE endTs IS NOT NULL AND mergedIntoId IS NULL AND isDemo = 0")
     suspend fun allTimeMaxSpeed(): Int?
 
@@ -36,6 +39,16 @@ interface RideDao {
 
     @Query("SELECT * FROM rides WHERE endTs IS NOT NULL AND mergedIntoId IS NULL AND isDemo = 0 AND startTs >= :fromTs AND startTs < :toTs ORDER BY startTs")
     suspend fun finishedBetween(fromTs: Long, toTs: Long): List<RideEntity>
+
+    /** Finished rides older than [beforeTs] whose track hasn't been thinned yet, oldest first. */
+    @Query("SELECT * FROM rides WHERE endTs IS NOT NULL AND trackThinned = 0 AND rideState = 'FINISHED' AND endTs < :beforeTs ORDER BY startTs LIMIT :limit")
+    suspend fun unthinnedBefore(beforeTs: Long, limit: Int): List<RideEntity>
+
+    @Query("UPDATE rides SET trackThinned = 1 WHERE id = :id")
+    suspend fun markThinned(id: Long)
+
+    @Query("UPDATE rides SET climbM = :climbM WHERE id = :id")
+    suspend fun setClimb(id: Long, climbM: Double)
 }
 
 @Dao
@@ -60,10 +73,19 @@ interface TelemetryDao {
     suspend fun forRide(rideId: Long): List<TelemetrySampleEntity>
     @Query("DELETE FROM telemetry_samples WHERE rideId = :rideId")
     suspend fun deleteForRide(rideId: Long)
+
+    @Query("UPDATE telemetry_samples SET rideId = :to WHERE rideId = :from")
+    suspend fun moveToRide(from: Long, to: Long)
     @Query("SELECT * FROM telemetry_samples WHERE rideId = :rideId ORDER BY ts DESC LIMIT 1")
     suspend fun lastForRide(rideId: Long): TelemetrySampleEntity?
 
-    @Query("SELECT odometerKm FROM telemetry_samples ORDER BY ts DESC LIMIT 1")
+    // Finds the newest ride with bike data first, so it reads through the (rideId, ts) index
+    // instead of keeping a second index on time alone over every sample.
+    @Query(
+        "SELECT t.odometerKm FROM telemetry_samples t WHERE t.rideId = (" +
+            "SELECT r.id FROM rides r WHERE EXISTS (SELECT 1 FROM telemetry_samples s WHERE s.rideId = r.id) " +
+            "ORDER BY r.startTs DESC LIMIT 1) ORDER BY t.ts DESC LIMIT 1",
+    )
     suspend fun latestOdometerKm(): Int?
 }
 
@@ -77,8 +99,18 @@ interface TrackDao {
     suspend fun forRide(rideId: Long): List<TrackPointEntity>
     @Query("SELECT * FROM track_points WHERE rideId = :rideId ORDER BY ts DESC LIMIT 1")
     suspend fun lastForRide(rideId: Long): TrackPointEntity?
-    @Query("SELECT t.* FROM track_points t INNER JOIN rides r ON r.id = t.rideId WHERE r.isDemo = 0 ORDER BY t.ts DESC LIMIT 1")
+    @Query(
+        "SELECT t.* FROM track_points t WHERE t.rideId = (" +
+            "SELECT r.id FROM rides r WHERE r.isDemo = 0 AND EXISTS (SELECT 1 FROM track_points p WHERE p.rideId = r.id) " +
+            "ORDER BY r.startTs DESC LIMIT 1) ORDER BY t.ts DESC LIMIT 1",
+    )
     suspend fun latest(): TrackPointEntity?
+
+    @Query("DELETE FROM track_points WHERE id IN (:ids)")
+    suspend fun deleteIds(ids: List<Long>)
+
+    @Query("UPDATE track_points SET rideId = :to WHERE rideId = :from")
+    suspend fun moveToRide(from: Long, to: Long)
     @Query("DELETE FROM track_points WHERE rideId = :rideId")
     suspend fun deleteForRide(rideId: Long)
 }
@@ -138,4 +170,22 @@ interface PlanDao {
     @Query("SELECT * FROM maintenance_plans WHERE id = :id") suspend fun byId(id: Long): MaintenancePlanEntity?
     @Query("SELECT * FROM maintenance_plans ORDER BY title") suspend fun all(): List<MaintenancePlanEntity>
     @Query("SELECT COUNT(*) FROM maintenance_plans") suspend fun count(): Int
+}
+
+@Dao
+interface PreviewDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(preview: TrackPreviewEntity)
+    @Query("SELECT * FROM track_previews WHERE rideId = :rideId") suspend fun byRide(rideId: Long): TrackPreviewEntity?
+    @Query("SELECT * FROM track_previews WHERE rideId IN (:rideIds)") suspend fun byRides(rideIds: List<Long>): List<TrackPreviewEntity>
+    @Query("DELETE FROM track_previews WHERE rideId = :rideId") suspend fun delete(rideId: Long)
+    @Query("UPDATE track_previews SET rideId = :to WHERE rideId = :from") suspend fun moveToRide(from: Long, to: Long)
+
+    /** Rides with a track that have no preview, or one built the old way; newest first. */
+    @Query(
+        "SELECT r.id FROM rides r LEFT JOIN track_previews p ON p.rideId = r.id " +
+            "WHERE r.endTs IS NOT NULL AND (p.rideId IS NULL OR p.version < :version) ORDER BY r.startTs DESC LIMIT :limit",
+    )
+    suspend fun ridesMissing(version: Int, limit: Int): List<Long>
+
+    @Query("SELECT COUNT(*) FROM track_previews") suspend fun count(): Int
 }

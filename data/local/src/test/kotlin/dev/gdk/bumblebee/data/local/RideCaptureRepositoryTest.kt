@@ -50,7 +50,8 @@ class RideCaptureRepositoryTest {
 
         // Raw archive: every frame and every fix persisted (the golden rule).
         assertEquals(120, db.telemetryDao().countForRide(rideId))
-        assertEquals(600, db.trackDao().countForRide(rideId))
+        // Every fix while moving; while stopped (warm-up, the signal, cool-down) one every 5 s.
+        assertEquals(517, db.trackDao().countForRide(rideId))
 
         // Aggregates on the ride row.
         assertEquals(600_000L, ride.endTs)

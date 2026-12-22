@@ -36,7 +36,11 @@ import dev.gdk.bumblebee.ride.RunningCostAnalytics
 import dev.gdk.bumblebee.ride.ServiceSpend
 import dev.gdk.bumblebee.ride.TelemetrySample
 import dev.gdk.bumblebee.ride.TrackInsights
-import dev.gdk.bumblebee.ride.TrackSimplify
+import dev.gdk.bumblebee.ride.TrackPreview
+import dev.gdk.bumblebee.ride.TrackPreviews
+import dev.gdk.bumblebee.ride.TrackThinning
+import dev.gdk.bumblebee.ride.GpsCapturePolicy
+import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -62,6 +66,7 @@ class RideCaptureRepository(private val db: BumblebeeDb) {
     private val calibrator = BarCalibrator()
     private val gate = Mutex()
     private var lastGpsTs = Long.MIN_VALUE
+    private var lastSavedFix: GpsFix? = null
     private var activeIsDemo = false
     private var activeGpsOnly = false
     private var lastFuelFingerprint: String? = null
@@ -504,14 +509,131 @@ class RideCaptureRepository(private val db: BumblebeeDb) {
     suspend fun routeStats(): List<RouteStats> {
         val rides = finishedRides().take(50)
         if (rides.isEmpty()) return emptyList()
-        val tracks = rides.associate { it.id to TrackSimplify.douglasPeucker(trackForRide(it.id)) }
-        val clusters = RouteClustering.cluster(rides.map { it.id }, tracks)
+        val clusters = routeClusters(rides.map { it.id })
         val kmPerL = FuelEconomics.averageKmPerL(fuelFills())
         return RouteLeaderboard.leaderboard(
             clusters,
             rides.map { RouteRide(it.id, it.startTs, it.endTs, it.km(), it.movingSec) },
             kmPerL,
         )
+    }
+
+    // ---- Map previews ---------------------------------------------------------------------
+
+    /**
+     * Each ride's map preview: its own track's, joined with those of any rides merged into it.
+     * A ride without one yet (just updated, or just brought in) gets it built here, once.
+     */
+    suspend fun previewsFor(rideIds: List<Long>): Map<Long, TrackPreview> = withContext(Dispatchers.IO) {
+        if (rideIds.isEmpty()) return@withContext emptyMap()
+        val children = rideIds.chunked(CHUNK).flatMap { db.rideDao().childrenOfAny(it) }
+        val members = rideIds.associateWith { mutableListOf(it) }
+        for (child in children) child.mergedIntoId?.let { parent -> members[parent]?.add(child.id) }
+        val all = members.values.flatten().distinct()
+        val stored = all.chunked(CHUNK).flatMap { db.previewDao().byRides(it) }
+            .filter { it.version >= TrackPreviews.VERSION }
+            .associateBy { it.rideId }
+        val own = HashMap<Long, TrackPreview>(all.size * 2)
+        for (id in all) {
+            own[id] = stored[id]?.toPreview() ?: writePreview(id, trackFixes(id))
+        }
+        rideIds.associateWith { id -> TrackPreviews.merge(members.getValue(id).map { own.getValue(it) }) }
+    }
+
+    suspend fun previewFor(rideId: Long): TrackPreview = previewsFor(listOf(rideId)).getValue(rideId)
+
+    /** Map preview points per ride, cut to [maxPoints] when asked. */
+    suspend fun previewTracks(rideIds: List<Long>, maxPoints: Int = TrackPreviews.MAX_POINTS): Map<Long, List<GpsFix>> =
+        previewsFor(rideIds).mapValues { (_, p) -> dev.gdk.bumblebee.ride.TrackPlot.downsample(p.points, maxPoints) }
+
+    /** Route groups over [rideIds], from the map cells saved with each preview. */
+    suspend fun routeClusters(rideIds: List<Long>): List<dev.gdk.bumblebee.ride.RouteCluster> {
+        val previews = previewsFor(rideIds)
+        return RouteClustering.clusterSignatures(rideIds, previews.mapValues { it.value.cells })
+    }
+
+    /**
+     * Builds previews for up to [limit] rides that have none (newest first), and saves the climb
+     * on any that lack it while their track is open anyway. One transaction per batch, so open
+     * screens refresh once rather than once a ride. Returns how many it built; 0 means done.
+     */
+    suspend fun buildMissingPreviews(limit: Int = 50): Int = withContext(Dispatchers.IO) {
+        val ids = db.previewDao().ridesMissing(TrackPreviews.VERSION, limit)
+        if (ids.isEmpty()) return@withContext 0
+        // Read and work out first; the write that follows is short, so a ride being recorded
+        // never waits behind a batch of track reads.
+        val built = ids.map { id ->
+            val fixes = trackFixes(id)
+            val climb = db.rideDao().byId(id)?.takeIf { it.climbM == null }?.let { TrackInsights.elevationGainM(fixes) }
+            Triple(id, previewEntity(id, fixes), climb)
+        }
+        db.withTransaction {
+            for ((id, preview, climb) in built) {
+                db.previewDao().upsert(preview)
+                climb?.let { db.rideDao().setClimb(id, it) }
+            }
+        }
+        ids.size
+    }
+
+    private suspend fun writePreview(rideId: Long, fixes: List<GpsFix>): TrackPreview {
+        val preview = TrackPreviews.build(fixes)
+        db.previewDao().upsert(previewEntity(rideId, fixes, preview))
+        return preview
+    }
+
+    private fun previewEntity(rideId: Long, fixes: List<GpsFix>, preview: TrackPreview = TrackPreviews.build(fixes)) =
+        TrackPreviewEntity(
+            rideId = rideId,
+            version = TrackPreviews.VERSION,
+            sourcePoints = preview.sourcePoints,
+            points = TrackPreviews.encodePoints(preview.points),
+            cells = TrackPreviews.encodeCells(preview.cells),
+            startLat = fixes.firstOrNull()?.lat,
+            startLng = fixes.firstOrNull()?.lng,
+        )
+
+    private fun TrackPreviewEntity.toPreview() = TrackPreview(
+        points = TrackPreviews.decodePoints(points),
+        cells = TrackPreviews.decodeCells(cells),
+        sourcePoints = sourcePoints,
+    )
+
+    // ---- Lighter old tracks -----------------------------------------------------------------
+
+    data class ThinResult(val rides: Int, val pointsRemoved: Long, val more: Boolean)
+
+    /**
+     * Thins the tracks of up to [maxRides] finished rides that ended more than
+     * [TrackThinning.FULL_DETAIL_DAYS] ago (see [TrackThinning]). The map preview and climb are
+     * saved from the full track first. Each ride is its own transaction, so it can stop anywhere.
+     */
+    suspend fun thinOldTracks(
+        now: Long = System.currentTimeMillis(),
+        maxRides: Int = 50,
+        fullDetailDays: Long = TrackThinning.FULL_DETAIL_DAYS,
+    ): ThinResult = withContext(Dispatchers.IO) {
+        val before = now - fullDetailDays * 24 * 60 * 60 * 1000
+        val rides = db.rideDao().unthinnedBefore(before, maxRides + 1)
+        var removed = 0L
+        var done = 0
+        for (ride in rides.take(maxRides)) {
+            if (ride.id == activeRideId) continue
+            val points = db.trackDao().forRide(ride.id)
+            val fixes = points.map { GpsFix(it.ts, it.lat, it.lng, it.altitudeM, it.bearingDeg, it.speedMps, it.accuracyM) }
+            val keep = TrackThinning.keep(fixes).toHashSet()
+            val drop = points.indices.filter { it !in keep }.map { points[it].id }
+            db.withTransaction {
+                val stored = db.previewDao().byRide(ride.id)
+                if (stored == null || stored.version < TrackPreviews.VERSION) writePreview(ride.id, fixes)
+                if (ride.climbM == null) TrackInsights.elevationGainM(fixes)?.let { db.rideDao().setClimb(ride.id, it) }
+                drop.chunked(CHUNK).forEach { db.trackDao().deleteIds(it) }
+                db.rideDao().markThinned(ride.id)
+            }
+            removed += drop.size
+            done++
+        }
+        ThinResult(done, removed, rides.size > maxRides)
     }
 
     suspend fun journeySuggestions(): List<JourneySuggestion> {
@@ -618,6 +740,7 @@ class RideCaptureRepository(private val db: BumblebeeDb) {
             db.trackDao().deleteForRide(rid)
             db.telemetryDao().deleteForRide(rid)
             db.segmentDao().deleteForRide(rid)
+            db.previewDao().delete(rid)
             db.rideDao().delete(rid)
         }
         rebuildRollups(dates)
@@ -714,8 +837,13 @@ class RideCaptureRepository(private val db: BumblebeeDb) {
         val ride = db.rideDao().byId(id) ?: return null
         if (ride.endTs == null || ride.isDemo || ride.mergedIntoId != null) return null
         val earlier = db.rideDao().finishedBefore(ride.startTs)
-        return RideHighlights.of(highlightStats(ride), earlier.map { highlightStats(it) })
+        // Earlier rides use the climb saved on them (filled in with their map previews), so a
+        // highlight never reads, or rewrites, hundreds of old tracks.
+        return RideHighlights.of(highlightStats(ride), earlier.map { savedHighlightStats(it) })
     }
+
+    private fun savedHighlightStats(ride: RideEntity): HighlightStats =
+        HighlightStats(ride.distanceKm(), ride.maxSpeedKmh, ride.climbM, ride.movingSec)
 
     suspend fun ridesOnDay(date: LocalDate, zone: ZoneId = ZoneId.systemDefault()): List<RideEntity> {
         val from = date.atStartOfDay(zone).toInstant().toEpochMilli()
@@ -942,9 +1070,13 @@ class RideCaptureRepository(private val db: BumblebeeDb) {
         private const val STALE_RIDE_MS = 5L * 60 * 1000
         const val FUEL_STABLE_BARS_KEY = "fuel_stable_bars"
         private const val MAX_GPS_ACCURACY_M = 25f
+
+        /** Ids per IN (...) query; SQLite on older phones takes at most 999 values. */
+        private const val CHUNK = 500
         private val TABLES = listOf(
             "rides", "ride_segments", "telemetry_samples", "track_points", "fuel_events",
             "service_logs", "maintenance_plans", "bike_documents", "daily_rollups", "calibration",
+            "track_previews",
         )
     }
 
@@ -1013,6 +1145,7 @@ class RideCaptureRepository(private val db: BumblebeeDb) {
         activeIsDemo = isDemo
         activeGpsOnly = gpsOnly
         lastGpsTs = Long.MIN_VALUE
+        lastSavedFix = null
         return id
     }
 
@@ -1038,13 +1171,17 @@ class RideCaptureRepository(private val db: BumblebeeDb) {
         if (acc != null && acc > MAX_GPS_ACCURACY_M) return
         if (fix.ts <= lastGpsTs) return
         lastGpsTs = fix.ts
-        db.trackDao().insert(
-            TrackPointEntity(
-                rideId = rideId, ts = fix.ts, lat = fix.lat, lng = fix.lng,
-                altitudeM = fix.altitudeM, bearingDeg = fix.bearingDeg,
-                speedMps = fix.speedMps, accuracyM = fix.accuracyM,
+        // Every fix feeds the live figures; a stop at a signal only saves one every few seconds.
+        if (GpsCapturePolicy.shouldSave(fix, lastSavedFix)) {
+            db.trackDao().insert(
+                TrackPointEntity(
+                    rideId = rideId, ts = fix.ts, lat = fix.lat, lng = fix.lng,
+                    altitudeM = fix.altitudeM, bearingDeg = fix.bearingDeg,
+                    speedMps = fix.speedMps, accuracyM = fix.accuracyM,
+                )
             )
-        )
+            lastSavedFix = fix
+        }
         recorder.onGps(fix)
     }
 
@@ -1056,7 +1193,8 @@ class RideCaptureRepository(private val db: BumblebeeDb) {
         val agg = recorder.stop(ts)
         val existing = checkNotNull(db.rideDao().byId(rideId))
         closeOpenSegment(rideId, agg.endTs, agg.odoEndKm)
-        val climb = TrackInsights.elevationGainM(trackFixes(rideId))
+        val fixes = trackFixes(rideId)
+        val climb = TrackInsights.elevationGainM(fixes)
         val ride = existing.copy(
             endTs = agg.endTs,
             odoStartKm = agg.odoStartKm,
@@ -1085,6 +1223,7 @@ class RideCaptureRepository(private val db: BumblebeeDb) {
             db.rideDao().delete(rideId)
         } else {
             db.rideDao().update(ride)
+            writePreview(rideId, fixes)
             if (!existing.isDemo) finishedSink.tryEmit(ride.id)
             if (!skipIfEmpty) updateRollup(ride)
         }
@@ -1094,6 +1233,7 @@ class RideCaptureRepository(private val db: BumblebeeDb) {
         activeIsDemo = false
         activeGpsOnly = false
         lastGpsTs = Long.MIN_VALUE
+        lastSavedFix = null
         return ride
     }
 
