@@ -298,6 +298,16 @@ private fun Setup(ui: StudioUi, failed: String?, vm: VideoStudioViewModel) {
                 if (config.water && ui.plan != null && ui.plan.water == null && !ui.plan.flat) {
                     Text("No water found around this route.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                 }
+                Toggle("3D buildings", config.buildings) { v -> vm.update { it.copy(buildings = v) } }
+                if (config.buildings && ui.plan != null) {
+                    val found = ui.plan.buildings
+                    val text = when {
+                        found != null -> "%,d buildings along the route".format(Locale.ENGLISH, found.footprints.size) +
+                            if (found.estimatedShare > 0.5) ". Most heights are estimated." else "."
+                        else -> ui.plan.buildingNote
+                    }
+                    text?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = TextSecondary) }
+                }
                 Toggle("Town names along the way", config.placeLabels) { v -> vm.update { it.copy(placeLabels = v) } }
                 ui.plan?.labels?.takeIf { it.isNotEmpty() && config.placeLabels }?.let { labels ->
                     Text(labels.joinToString("  ·  ") { it.name }, style = MaterialTheme.typography.bodySmall, color = TextSecondary)

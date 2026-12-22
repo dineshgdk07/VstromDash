@@ -90,6 +90,10 @@ class RideVideoPlan private constructor(
     val chapters: List<Chapter>,
     /** Lakes and sea, or null when water is off or none was found. */
     val water: WaterLayer?,
+    /** 3D buildings along the route, or null when they're off or none could be had. */
+    val buildings: BuildingLayer?,
+    /** Why buildings were asked for but the video shows terrain only; null otherwise. */
+    val buildingNote: String?,
     /** Towns pinned along the route; empty when labels are off. */
     val labels: List<PlaceLabel>,
     /** Every added photo and where it went, or why it couldn't. */
@@ -390,6 +394,10 @@ class RideVideoPlan private constructor(
             tile: (z: Int, x: Int, y: Int) -> IntArray?,
             /** OpenStreetMap map tiles, for lakes and rivers; null to use the elevation alone. */
             mapTile: ((z: Int, x: Int, y: Int) -> IntArray?)? = null,
+            /** Building footprints, used when [VideoConfig.buildings] is on; null for none. */
+            buildingLoader: BuildingLoader? = null,
+            /** Most buildings to keep: fewer for the live preview than for an export. */
+            buildingCap: Int = Buildings.EXPORT_CAP,
         ): RideVideoPlan? {
             val fixes = input.track.filter { (it.accuracyM ?: 0f) <= 50f }
             if (fixes.size < 2) return null
@@ -506,9 +514,19 @@ class RideVideoPlan private constructor(
             }
             val first = kept.first()
             val sun = SunPosition.at(input.startTs, first.lat, first.lng)
+            // Buildings sit on whatever ground there is; terrain is always there to fall back to.
+            val built = if (!config.buildings) {
+                null
+            } else if (buildingLoader == null) {
+                BuildingResult(null, Buildings.NOTE_OFFLINE)
+            } else {
+                runCatching { buildingLoader.load(path.points, land.frame, buildingCap) }.getOrElse { BuildingResult(null, Buildings.NOTE_OFFLINE) }
+            }
             return RideVideoPlan(
                 input, config, land, ex, path, timeline, director, sun, length, flat, chapters,
                 if (config.water && !flat) WaterLayer(land, mapTile).takeIf { it.any } else null,
+                built?.layer,
+                built?.note,
                 if (config.placeLabels) labels(input.places, path, land) else emptyList(),
                 photoSpots,
                 milestones,

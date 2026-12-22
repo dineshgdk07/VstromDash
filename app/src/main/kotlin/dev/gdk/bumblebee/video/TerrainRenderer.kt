@@ -37,6 +37,10 @@ class TerrainRenderer(
 
     private class MeshBuffers(val vbo: Int, val nbo: Int, val wbo: Int, val ibo: Int, val count: Int)
     private val meshes = mutableListOf<MeshBuffers>()
+    private class BuildingBuffers(val vbo: Int, val ibo: Int, val count: Int)
+
+    /** Uploaded in init when the plan has buildings. */
+    private var buildings: BuildingBuffers? = null
 
     private val fbo: Int
     private val resolveFbo: Int
@@ -59,6 +63,7 @@ class TerrainRenderer(
         val base = TerrainMesh.build(land.base, ex, surface = land, sink = { x, y -> if (land.detailWeight(x, y) >= 1.0) 25.0 else 0.0 }, water = water)
         upload(base)
         land.detail?.let { upload(TerrainMesh.build(it, ex, surface = land, water = water)) }
+        buildings = plan.buildings?.let { uploadBuildings(BuildingMesh.build(it, land, ex)) }
 
         val ids = IntArray(2)
         GLES30.glGenRenderbuffers(2, ids, 0)
@@ -130,6 +135,7 @@ class TerrainRenderer(
 
         drawSky(vm)
         drawTerrain(vm)
+        drawBuildings(vm)
         drawClouds(vm)
         val (upTo, fade) = trailAt(cue)
         if (bikeShown(cue)) drawBike(vm, upTo)
@@ -275,6 +281,54 @@ class TerrainRenderer(
             GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, m.ibo)
             GLES30.glDrawElements(GLES30.GL_TRIANGLES, m.count, GLES30.GL_UNSIGNED_INT, 0)
         }
+        GLES30.glDisableVertexAttribArray(1)
+        GLES30.glDisableVertexAttribArray(2)
+    }
+
+    private val buildingProg = Program(BUILDING_VS, BUILDING_FS)
+
+    private fun uploadBuildings(mesh: BuildingMesh): BuildingBuffers? {
+        if (mesh.indices.isEmpty()) return null
+        val b = IntArray(2)
+        GLES30.glGenBuffers(2, b, 0)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, b[0])
+        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, mesh.vertices.size * 4, floatBuffer(mesh.vertices), GLES30.GL_STATIC_DRAW)
+        GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, b[1])
+        val ib = ByteBuffer.allocateDirect(mesh.indices.size * 4).order(ByteOrder.nativeOrder()).asIntBuffer()
+        ib.put(mesh.indices).position(0)
+        GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, mesh.indices.size * 4, ib, GLES30.GL_STATIC_DRAW)
+        return BuildingBuffers(b[0], b[1], mesh.indices.size)
+    }
+
+    /**
+     * Buildings along the route, lit like the ground. They sink into it as the camera climbs to
+     * the overview and the map reveal, where they'd only be specks, and rise again on the way down.
+     */
+    private fun drawBuildings(vm: ViewMath) {
+        val m = buildings ?: return
+        val above = vm.eye.z - plan.land.heightAt(vm.eye.x, vm.eye.y) * plan.exaggeration
+        val grow = 1.0 - ((above - BUILDINGS_FULL_M) / (BUILDINGS_GONE_M - BUILDINGS_FULL_M)).coerceIn(0.0, 1.0)
+        if (grow <= 0.01) return
+        val g = (grow * grow * (3 - 2 * grow)).toFloat()
+        val p = buildingProg
+        p.use()
+        lookUniforms(p)
+        GLES30.glUniformMatrix4fv(p.loc("uViewProj"), 1, false, vm.viewProj, 0)
+        GLES30.glUniform3f(p.loc("uEye"), vm.eye.x.toFloat(), vm.eye.y.toFloat(), vm.eye.z.toFloat())
+        GLES30.glUniform1f(p.loc("uFogDist"), fogDist.toFloat())
+        GLES30.glUniform1f(p.loc("uGrow"), g)
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+        GLES30.glDepthFunc(GLES30.GL_LESS)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, m.vbo)
+        val stride = BuildingMesh.FLOATS * 4
+        GLES30.glEnableVertexAttribArray(0)
+        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, stride, 0)
+        GLES30.glEnableVertexAttribArray(1)
+        GLES30.glVertexAttribPointer(1, 2, GLES30.GL_FLOAT, false, stride, 12)
+        GLES30.glEnableVertexAttribArray(2)
+        GLES30.glVertexAttribPointer(2, 3, GLES30.GL_FLOAT, false, stride, 20)
+        GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, m.ibo)
+        GLES30.glDrawElements(GLES30.GL_TRIANGLES, m.count, GLES30.GL_UNSIGNED_INT, 0)
         GLES30.glDisableVertexAttribArray(1)
         GLES30.glDisableVertexAttribArray(2)
     }
@@ -710,6 +764,8 @@ class TerrainRenderer(
      */
     fun release() {
         meshes.forEach { GLES30.glDeleteBuffers(4, intArrayOf(it.vbo, it.nbo, it.wbo, it.ibo), 0) }
+        buildings?.let { GLES30.glDeleteBuffers(2, intArrayOf(it.vbo, it.ibo), 0) }
+        buildingProg.release()
         GLES30.glDeleteBuffers(1, intArrayOf(cloudVbo), 0)
         cloudProg.release()
         bikeMesh?.let { GLES30.glDeleteBuffers(4, intArrayOf(it.vbo, it.nbo, it.mbo, it.shadow), 0) }
@@ -935,6 +991,87 @@ class TerrainRenderer(
                 float e = clamp(1.0 - edge / 0.12, 0.0, 1.0);
                 vec3 sky = mix(uHorizon, uHaze, 0.5) + uGlow * 0.4 * pow(max(dot(ray, uLight), 0.0), 6.0);
                 c = mix(c, sky, e * e);
+                outColor = vec4(toSrgb(c), 1.0);
+            }
+        """
+
+        /** Camera height over the ground where buildings are whole, and where they've sunk away. */
+        const val BUILDINGS_FULL_M = 1_400.0
+        const val BUILDINGS_GONE_M = 3_200.0
+
+        const val BUILDING_VS = """#version 300 es
+            layout(location = 0) in vec3 aPos;
+            layout(location = 1) in vec2 aNormalXY;
+            layout(location = 2) in vec3 aInfo;
+            uniform mat4 uViewProj;
+            uniform vec3 uEye;
+            uniform float uGrow;
+            out vec3 vWorld;
+            out vec3 vRel;
+            out vec3 vNormal;
+            out vec3 vInfo;
+            void main() {
+                vec3 p = aPos;
+                p.z -= aInfo.z * (1.0 - uGrow);
+                vec3 rel = p - uEye;
+                vWorld = p;
+                vRel = rel;
+                vNormal = vec3(aNormalXY, 1.0 - min(length(aNormalXY), 1.0));
+                vInfo = vec3(aInfo.xy, aInfo.z * uGrow);
+                gl_Position = uViewProj * vec4(rel, 1.0);
+            }
+        """
+
+        // vInfo: x = metres along the walls (negative on roofs), y = the building's paint seed,
+        // z = height above the building's base.
+        const val BUILDING_FS = """#version 300 es
+            precision highp float;
+            in vec3 vWorld;
+            in vec3 vRel;
+            in vec3 vNormal;
+            in vec3 vInfo;
+            out vec4 outColor;
+            uniform float uFogDist;
+            $COMMON
+            // Plastered walls: off-whites, sand, terracotta, pale grey-blue (linear light).
+            vec3 paint(float s) {
+                vec3 c0 = vec3(0.62, 0.58, 0.50);
+                vec3 c1 = vec3(0.52, 0.52, 0.50);
+                vec3 c2 = vec3(0.60, 0.45, 0.33);
+                vec3 c3 = vec3(0.46, 0.52, 0.56);
+                vec3 c4 = vec3(0.70, 0.66, 0.58);
+                float k = fract(s * 5.0) * 5.0;
+                vec3 c = k < 1.0 ? c0 : k < 2.0 ? c1 : k < 3.0 ? c2 : k < 4.0 ? c3 : c4;
+                return c * (0.88 + 0.24 * fract(s * 37.0));
+            }
+            void main() {
+                vec3 n = normalize(vNormal);
+                bool roof = vInfo.x < 0.0;
+                vec3 base = paint(vInfo.y);
+                if (roof) base = mix(base, vec3(0.38, 0.37, 0.36), 0.5);
+                float ndl = dot(n, uLight);
+                float wrap = max((ndl + 0.3) / 1.3, 0.0);
+                vec3 c = base * (uAmbient * (0.75 + 0.35 * n.z) + uSun * (0.85 * max(ndl, 0.0) + 0.12 * wrap));
+                if (!roof) {
+                    float lift = vInfo.z;
+                    // Darker where the wall meets the ground.
+                    c *= 0.7 + 0.3 * smoothstep(0.0, 4.0, lift);
+                    // A grid of windows: glass by day, some lit after dark.
+                    float fl = fract(lift / 3.2);
+                    float col = fract(vInfo.x / 3.0);
+                    float win = step(0.32, fl) * step(fl, 0.74) * step(0.3, col) * step(col, 0.7) * step(2.0, lift);
+                    vec3 ray = normalize(vRel);
+                    vec3 glass = c * 0.45 + skyColor(reflect(ray, n)) * 0.12;
+                    c = mix(c, glass, win * 0.7 * (1.0 - uNight));
+                    float on = step(0.5, hash12(vec2(floor(vInfo.x / 3.0), floor(lift / 3.2)) + vInfo.y * 113.0));
+                    c = mix(c, c * 0.35, win * uNight);
+                    c += vec3(1.0, 0.70, 0.36) * win * on * uNight * 0.85;
+                }
+                vec2 sxy = vWorld.xy + uLight.xy / max(uLight.z, 0.2) * (uCloudAlt - vWorld.z);
+                c *= 1.0 - 0.5 * cloudDensity(sxy) * (1.0 - uNight);
+                float dist = length(vRel);
+                float fog = 1.0 - exp(-pow(dist / uFogDist, 1.6));
+                c = mix(c, uHaze, clamp(fog * 0.9, 0.0, 0.95));
                 outColor = vec4(toSrgb(c), 1.0);
             }
         """

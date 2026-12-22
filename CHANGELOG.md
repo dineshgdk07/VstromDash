@@ -5,6 +5,15 @@ All notable changes to Bumblebee. Versions follow [Semantic Versioning](https://
 
 ## [Unreleased]
 
+### Added
+- **3D buildings in ride videos.** Switch on "3D buildings" in the Studio's World section and
+  towns along the route rise as buildings on the terrain, lit by the ride's sun, with windows
+  that glow after dark. Footprints come from open map data (Overture Maps and OpenStreetMap, no
+  key needed) in a band about 400 m either side of the route, and are cached so the same area
+  works offline next time. Heights come from the map where it has them and are estimated where
+  it doesn't. When there's no building data, or it can't be fetched, the video shows terrain
+  only and the Studio says so. Off by default.
+
 ## [0.2.2] - 2026-10-26
 
 ### Fixed
