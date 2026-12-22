@@ -49,6 +49,11 @@ class AdvancedPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_FRAMES, false)
         set(value) = prefs.edit().putBoolean(KEY_FRAMES, value).apply()
 
+    /** On-screen frame counter, for checking that motion stays smooth. */
+    var frameCheck: Boolean
+        get() = prefs.getBoolean(KEY_FRAME_CHECK, false)
+        set(value) = prefs.edit().putBoolean(KEY_FRAME_CHECK, value).apply()
+
     /** Every tunable at once, as a stable value for the settings screen. */
     data class Values(
         val clock24h: Boolean,
@@ -78,6 +83,7 @@ class AdvancedPrefs(context: Context) {
         private const val KEY_TILES_MB = "tile_cache_mb"
         private const val KEY_DEV = "dev_unlocked"
         private const val KEY_FRAMES = "log_frames"
+        private const val KEY_FRAME_CHECK = "frame_check"
 
         val COUNTDOWN_CHOICES = listOf(15, 20, 30, 45, 60)
         val OFF_ROUTE_CHOICES = listOf(30, 45, 60, 90, 120)

@@ -50,6 +50,8 @@ import dev.gdk.bumblebee.map.MapTiles
 import dev.gdk.bumblebee.ride.GpsFix
 import dev.gdk.bumblebee.ride.MapCamera
 import dev.gdk.bumblebee.ride.SlippyMap
+import dev.gdk.bumblebee.ui.components.MotionSpecs
+import dev.gdk.bumblebee.ui.components.rememberPlayOnce
 import dev.gdk.bumblebee.ui.theme.Danger
 import dev.gdk.bumblebee.ui.theme.Lime
 import dev.gdk.bumblebee.ui.theme.OnBlock
@@ -105,6 +107,8 @@ internal fun RideMapCanvas(
     val scope = rememberCoroutineScope()
     var motion by remember { mutableStateOf<Job?>(null) }
     val dim = Scrim.copy(alpha = 0.35f)
+    // The route traces itself from the start once per ride, then the end pins appear (Full motion only).
+    val reveal by rememberPlayOnce(key = fixes.first().ts to fixes.size, durationMs = MotionSpecs.DRAW_ON_MS)
 
     fun animateTo(target: MapCamera) {
         val from = camera ?: return
@@ -213,8 +217,13 @@ internal fun RideMapCanvas(
                 Offset(x.toFloat(), y.toFloat())
             }
             overlay?.invoke(this, project)
-            drawLegs(legs, project, if (tiles) 3.dp.toPx() else 5.dp.toPx())
-            pins.forEach { drawPin(project(it.lat, it.lng), it.kind) }
+            val shown = reveal
+            val head = drawLegs(legs, project, if (tiles) 3.dp.toPx() else 5.dp.toPx(), shown)
+            pins.forEach { if (shown >= 1f || it.kind == MapPinKind.START) drawPin(project(it.lat, it.lng), it.kind) }
+            if (shown < 1f && head != null) {
+                drawCircle(OnBlock, 7.dp.toPx(), head)
+                drawCircle(Lime, 4.dp.toPx(), head)
+            }
             marker?.let { at ->
                 val p = project(at.lat, at.lng)
                 drawCircle(OnBlock, 7.dp.toPx(), p)
@@ -283,16 +292,23 @@ internal fun DrawScope.drawTiles(cam: MapCamera, tilePx: Double) {
     }
 }
 
-private fun DrawScope.drawLegs(legs: List<MapLeg>, project: (Double, Double) -> Offset, stroke: Float) {
-    for (leg in legs) {
-        drawLine(
-            leg.color,
-            project(leg.start.lat, leg.start.lng),
-            project(leg.end.lat, leg.end.lng),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round,
-        )
+/**
+ * Draws the route's legs, or while [reveal] is under 1 only that share of them from the start,
+ * cutting the last one part way. Returns where the drawn part ends, for the draw-on's head.
+ */
+private fun DrawScope.drawLegs(legs: List<MapLeg>, project: (Double, Double) -> Offset, stroke: Float, reveal: Float = 1f): Offset? {
+    val upTo = legs.size * reveal.coerceIn(0f, 1f)
+    var end: Offset? = null
+    for ((index, leg) in legs.withIndex()) {
+        if (index >= upTo) break
+        val from = project(leg.start.lat, leg.start.lng)
+        val full = project(leg.end.lat, leg.end.lng)
+        val cut = (upTo - index).coerceAtMost(1f)
+        val to = if (cut >= 1f) full else from + (full - from) * cut
+        drawLine(leg.color, from, to, strokeWidth = stroke, cap = StrokeCap.Round)
+        end = to
     }
+    return end
 }
 
 private fun DrawScope.drawPin(at: Offset, kind: MapPinKind) {

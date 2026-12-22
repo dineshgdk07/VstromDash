@@ -59,6 +59,10 @@ import dev.gdk.bumblebee.ui.components.ChunkyButton
 import dev.gdk.bumblebee.ui.components.ChunkyIconButton
 import dev.gdk.bumblebee.ui.components.ChunkyStyle
 import dev.gdk.bumblebee.ui.components.EmptyState
+import dev.gdk.bumblebee.ui.components.LiveNumber
+import dev.gdk.bumblebee.ui.components.MotionSpecs
+import dev.gdk.bumblebee.ui.components.rememberPlayOnce
+import dev.gdk.bumblebee.ui.components.routeDrawOn
 import dev.gdk.bumblebee.ui.ride.formatClock
 import dev.gdk.bumblebee.ui.ride.formatKm
 import dev.gdk.bumblebee.ui.sharecard.ShareCardGallery
@@ -219,7 +223,7 @@ private fun FactPage(fact: RecapFact, label: String, position: String, more: Boo
         Text(label, style = MaterialTheme.typography.labelLarge, color = TextSecondary)
         Text(fact.title.uppercase(), style = MaterialTheme.typography.headlineMedium, color = Lime)
         Spacer(Modifier.weight(1f))
-        Text(fact.number, style = giantNumber(fact.number), color = TextPrimary, maxLines = 1)
+        LiveNumber(fact.number, style = giantNumber(fact.number), color = TextPrimary)
         fact.unit?.let { Text(it, style = MaterialTheme.typography.titleLarge, color = TextSecondary) }
         fact.lines.forEachIndexed { i, line ->
             Text(
@@ -254,25 +258,24 @@ private fun giantNumber(text: String): TextStyle {
 
 @Composable
 private fun TrackSketch(track: List<GpsFix>) {
-    val points = TrackPlot.normalize(track)
-    Canvas(
+    val points = remember(track) { TrackPlot.normalize(track) }
+    if (points.size < 2) return
+    val drawn by rememberPlayOnce(key = track.size to track.firstOrNull()?.ts, durationMs = MotionSpecs.DRAW_ON_MS)
+    Spacer(
         Modifier
             .fillMaxWidth()
             .height(160.dp)
-            .padding(top = 8.dp),
-    ) {
-        if (points.size < 2) return@Canvas
-        val path = Path()
-        points.forEachIndexed { index, point ->
-            val at = Offset(point.x * size.width, point.y * size.height)
-            if (index == 0) path.moveTo(at.x, at.y) else path.lineTo(at.x, at.y)
-        }
-        drawPath(
-            path,
-            Lime,
-            style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
-    }
+            .padding(top = 8.dp)
+            .routeDrawOn(color = Lime, width = 3.dp, progress = { drawn }, head = TextPrimary) { size ->
+                Path().apply {
+                    points.forEachIndexed { index, point ->
+                        val x = point.x * size.width
+                        val y = point.y * size.height
+                        if (index == 0) moveTo(x, y) else lineTo(x, y)
+                    }
+                }
+            },
+    )
 }
 
 @Composable

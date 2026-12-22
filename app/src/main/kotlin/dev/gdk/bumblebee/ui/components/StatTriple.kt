@@ -57,7 +57,7 @@ fun StatTriple(
                 SectionLabel(text = headlineLabel)
             }
             if (headlineValue != null) {
-                Text(
+                LiveNumber(
                     text = headlineValue,
                     style = NumberLarge,
                     color = TextPrimary,
@@ -71,7 +71,7 @@ fun StatTriple(
         ) {
             columns.forEach { column ->
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
+                    LiveNumber(
                         text = column.value,
                         style = NumberMedium,
                         color = column.tone.toColor(),

@@ -2,6 +2,9 @@ package dev.gdk.bumblebee.ui.hud.components
 
 import android.graphics.Paint
 import android.graphics.Typeface
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -10,6 +13,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -19,14 +27,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.gdk.bumblebee.ui.components.LocalMotion
+import dev.gdk.bumblebee.ui.components.MotionSpecs
 import dev.gdk.bumblebee.ui.theme.ForgeWhite
 import dev.gdk.bumblebee.ui.theme.SuzukiYellow
 import dev.gdk.bumblebee.ride.SpeedSource
+import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
@@ -51,15 +63,27 @@ fun SpeedDial(
 ) {
     val fuelFrac = ((fuelBars ?: 0).coerceIn(0, 6)) / 6f
     val speedFrac = (speedKmh.coerceIn(0, SPEED_MAX)).toFloat() / SPEED_MAX
+    val arc = rememberSpeedArc(speedFrac)
     BoxWithConstraints(modifier = modifier, contentAlignment = Alignment.Center) {
         val d = min(maxWidth.value, maxHeight.value)
+        // Three layers, so the moving arc redraws alone: the face under it and the scale over it
+        // are kept as recorded drawings and only redraw when their own values change.
+        Canvas(Modifier.matchParentSize().graphicsLayer()) {
+            val half = min(size.width, size.height) / 2f
+            val c = Offset(size.width / 2f, size.height / 2f)
+            bezel(c, half)
+            dialFace(c, half)
+            bandTrack(c, half)
+        }
         Canvas(Modifier.matchParentSize()) {
+            val half = min(size.width, size.height) / 2f
+            bandFill(Offset(size.width / 2f, size.height / 2f), half, arc.value)
+        }
+        Canvas(Modifier.matchParentSize().graphicsLayer()) {
             val half = min(size.width, size.height) / 2f
             val c = Offset(size.width / 2f, size.height / 2f)
 
-            bezel(c, half)
-            dialFace(c, half)
-            speedBand(c, half, speedFrac)
+            speedScale(c, half)
             subDial(
                 center = c + Offset(-half * 0.56f, half * 0.10f),
                 r = half * 0.135f,
@@ -207,33 +231,70 @@ private fun DrawScope.dialFace(c: Offset, half: Float) {
     drawCircle(Color.White.copy(alpha = 0.05f), half * 0.93f, c, style = Stroke(1.dp.toPx()))
 }
 
-private fun DrawScope.speedBand(c: Offset, half: Float, speedFrac: Float) {
-    val tickOuter = half * 0.735f
-    val majorInner = half * 0.600f
-    val minorInner = half * 0.662f
-    val numberR = half * 0.885f
-    val bandR = (tickOuter + majorInner) / 2f
+/**
+ * The speed arc's position, 0 to 1. Speed arrives about once a second, so the arc glides to each
+ * reading on the needle spring while the digits show the exact value. When the HUD opens with the
+ * bike still, the arc sweeps to 160 and back first, like the cluster at key-on. Read [State.value]
+ * only while drawing, so the glide never recomposes the HUD.
+ */
+@Composable
+private fun rememberSpeedArc(target: Float): State<Float> {
+    val motion = LocalMotion.current
+    val arc = remember { Animatable(target) }
+    val latest = rememberUpdatedState(target)
+    // Decided once, on first showing: a sweep only from standstill, and only at Full motion.
+    val sweep = remember { booleanArrayOf(motion.flourishes && target == 0f) }
+    LaunchedEffect(motion.transitions) {
+        if (sweep[0] && motion.transitions) {
+            sweep[0] = false
+            arc.animateTo(1f, tween(650, easing = FastOutSlowInEasing))
+            arc.animateTo(latest.value, tween(750, easing = FastOutSlowInEasing))
+        }
+        snapshotFlow { latest.value }.collectLatest { t ->
+            if (motion.transitions) arc.animateTo(t, MotionSpecs.needle()) else arc.snapTo(t)
+        }
+    }
+    return arc.asState()
+}
 
+private fun DrawScope.bandGeometry(c: Offset, half: Float): Pair<Offset, Size> {
+    val bandR = (half * 0.735f + half * 0.600f) / 2f
+    return Offset(c.x - bandR, c.y - bandR) to Size(bandR * 2, bandR * 2)
+}
+
+private fun DrawScope.bandTrack(c: Offset, half: Float) {
+    val (topLeft, size) = bandGeometry(c, half)
     drawArc(
         Color.White.copy(alpha = 0.04f),
         START_DEG,
         SWEEP_DEG,
         false,
-        topLeft = Offset(c.x - bandR, c.y - bandR),
-        size = Size(bandR * 2, bandR * 2),
+        topLeft = topLeft,
+        size = size,
         style = Stroke(half * 0.135f, cap = StrokeCap.Butt),
     )
-    if (speedFrac > 0f) {
-        drawArc(
-            SuzukiYellow.copy(alpha = 0.55f),
-            START_DEG,
-            SWEEP_DEG * speedFrac,
-            false,
-            topLeft = Offset(c.x - bandR, c.y - bandR),
-            size = Size(bandR * 2, bandR * 2),
-            style = Stroke(half * 0.08f, cap = StrokeCap.Butt),
-        )
-    }
+}
+
+private fun DrawScope.bandFill(c: Offset, half: Float, speedFrac: Float) {
+    val frac = speedFrac.coerceIn(0f, 1f)
+    if (frac <= 0f) return
+    val (topLeft, size) = bandGeometry(c, half)
+    drawArc(
+        SuzukiYellow.copy(alpha = 0.55f),
+        START_DEG,
+        SWEEP_DEG * frac,
+        false,
+        topLeft = topLeft,
+        size = size,
+        style = Stroke(half * 0.08f, cap = StrokeCap.Butt),
+    )
+}
+
+private fun DrawScope.speedScale(c: Offset, half: Float) {
+    val tickOuter = half * 0.735f
+    val majorInner = half * 0.600f
+    val minorInner = half * 0.662f
+    val numberR = half * 0.885f
 
     val numberPaint = Paint().apply {
         color = android.graphics.Color.WHITE

@@ -1,10 +1,6 @@
 package dev.gdk.bumblebee.ui.garage
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -29,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
@@ -36,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -50,12 +48,18 @@ import androidx.compose.ui.unit.dp
 import dev.gdk.bumblebee.bike.CurrentBike
 import dev.gdk.bumblebee.ble.ConnectionState
 import dev.gdk.bumblebee.ride.BikeHealth
+import dev.gdk.bumblebee.ui.components.ConnectingScan
 import dev.gdk.bumblebee.ui.components.ForgeSheet
+import dev.gdk.bumblebee.ui.components.LinkStartUp
+import dev.gdk.bumblebee.ui.components.MotionSpecs
 import dev.gdk.bumblebee.ui.components.SectionCard
 import dev.gdk.bumblebee.ui.components.StatTone
 import dev.gdk.bumblebee.ui.components.StatTriple
 import dev.gdk.bumblebee.ui.components.StatTripleColumn
 import dev.gdk.bumblebee.ui.components.motionAnimationsEnabled
+import dev.gdk.bumblebee.ui.components.rememberBlink
+import dev.gdk.bumblebee.ui.components.rememberHeartbeat
+import dev.gdk.bumblebee.ui.components.rememberLinkStartUp
 import dev.gdk.bumblebee.ui.theme.Danger
 import dev.gdk.bumblebee.ui.theme.Lime
 import dev.gdk.bumblebee.ui.theme.OnBlock
@@ -87,6 +91,7 @@ internal fun BikeHero(
     onOpenCheck: () -> Unit,
 ) {
     val ready = state.connection is ConnectionState.Ready
+    val startUp = rememberLinkStartUp(state.connection)
     SectionCard {
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Image(
@@ -98,9 +103,9 @@ internal fun BikeHero(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("V-Strom 250 SX", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                 CurrentBike.regNo.takeIf { it.isNotBlank() }?.let { PlateChip(it) }
-                LiveChip(state.connection)
+                LiveChip(state.connection, startUp)
             }
-            state.extras?.health?.let { HealthRing(it, onOpenHealth) }
+            state.extras?.health?.let { HealthRing(it, onOpenHealth, sweepScale = { startUp.ringScale }) }
         }
         StatTriple(
             modifier = Modifier.padding(top = 16.dp),
@@ -137,23 +142,22 @@ internal fun PlateChip(reg: String) {
 }
 
 @Composable
-private fun LiveChip(connection: ConnectionState) {
+private fun LiveChip(connection: ConnectionState, startUp: LinkStartUp) {
     val ready = connection is ConnectionState.Ready
-    val label = when (connection) {
-        ConnectionState.Ready -> "Live"
-        ConnectionState.Connecting, ConnectionState.Discovering -> "Connecting"
+    val connecting = connection == ConnectionState.Connecting || connection == ConnectionState.Discovering
+    val label = when {
+        ready -> "Live"
+        connecting -> "Connecting"
         else -> "Not connected"
     }
-    val pulse = rememberInfiniteTransition(label = "pulse")
-    val glow by pulse.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
-        label = "glow",
-    )
-    val moving = ready && motionAnimationsEnabled()
+    // A heartbeat, not a constant fade: two frames every two seconds, and only while live.
+    val beat = rememberHeartbeat(active = ready)
     Row(
         Modifier
+            .graphicsLayer {
+                rotationX = startUp.chipFlip
+                cameraDistance = 12f * density
+            }
             .border(1.dp, if (ready) Lime else Stroke, ShapePill)
             .padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -163,17 +167,24 @@ private fun LiveChip(connection: ConnectionState) {
             Box(
                 Modifier
                     .size(8.dp)
-                    .alpha(if (moving) glow else 1f)
+                    .graphicsLayer { alpha = beat }
                     .background(Lime, ShapePill),
             )
         }
+        if (connecting) ConnectingScan(ink = TextSecondary)
         Text(label.uppercase(), style = MaterialTheme.typography.labelSmall, color = if (ready) Lime else TextSecondary)
     }
 }
 
 @Composable
-private fun HealthRing(health: BikeHealth, onClick: () -> Unit) {
-    val sweep by animateFloatAsState(health.score / 100f, tween(900), label = "health")
+private fun HealthRing(health: BikeHealth, onClick: () -> Unit, sweepScale: () -> Float = { 1f }) {
+    // Moves from the old score to the new on the needle spring; read while drawing only.
+    val sweep = remember { Animatable(0f) }
+    val moving = motionAnimationsEnabled()
+    LaunchedEffect(health.score, moving) {
+        val target = health.score / 100f
+        if (moving) sweep.animateTo(target, MotionSpecs.needle()) else sweep.snapTo(target)
+    }
     val tone = healthColor(health.score)
     // Only the number sits inside the ring; the label goes underneath so "100" never crowds it.
     Column(
@@ -190,7 +201,8 @@ private fun HealthRing(health: BikeHealth, onClick: () -> Unit) {
                 val inset = w / 2
                 val arc = Size(size.width - w, size.height - w)
                 drawArc(Stroke, -90f, 360f, false, Offset(inset, inset), arc, style = DrawStroke(w))
-                drawArc(tone, -90f, 360f * sweep, false, Offset(inset, inset), arc, style = DrawStroke(w, cap = StrokeCap.Round))
+                val turn = (360f * sweep.value * sweepScale()).coerceIn(0f, 360f)
+                drawArc(tone, -90f, turn, false, Offset(inset, inset), arc, style = DrawStroke(w, cap = StrokeCap.Round))
             }
             Text(
                 "${health.score}",
@@ -221,15 +233,14 @@ private fun FuelGauge(bars: Int, rangeKm: Double?, live: Boolean, modifier: Modi
                 color = TextPrimary,
             )
         }
-        val pulse = rememberInfiniteTransition(label = "fuel")
-        val blink by pulse.animateFloat(0.35f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "blink")
-        val lowBlink = live && filled <= 1 && motionAnimationsEnabled()
+        // A tell-tale blink at 1 Hz while the bike reports one bar or less, and nothing otherwise.
+        val lit by rememberBlink(active = live && filled <= 1)
         Canvas(Modifier.fillMaxWidth().height(16.dp)) {
             val gap = 5.dp.toPx()
             val w = (size.width - gap * 5) / 6
             for (i in 0 until 6) {
                 val on = i < filled
-                val alpha = if (on && lowBlink) blink else 1f
+                val alpha = if (on && !lit) 0.2f else 1f
                 drawRoundRect(
                     color = if (on) tone.copy(alpha = alpha) else Stroke,
                     topLeft = Offset(i * (w + gap), 0f),

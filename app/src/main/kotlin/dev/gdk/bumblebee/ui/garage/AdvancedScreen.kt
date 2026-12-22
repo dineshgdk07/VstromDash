@@ -45,6 +45,7 @@ import dev.gdk.bumblebee.data.local.asTicks
 import dev.gdk.bumblebee.ride.DemoRideSource
 import dev.gdk.bumblebee.bike.BikeProfile
 import dev.gdk.bumblebee.dev.AdvancedPrefs
+import dev.gdk.bumblebee.dev.FrameCheck
 import dev.gdk.bumblebee.dev.CrashEntry
 import dev.gdk.bumblebee.dev.CrashLog
 import dev.gdk.bumblebee.dev.DevLog
@@ -179,6 +180,24 @@ fun AdvancedScreen(onBack: () -> Unit) {
                     onClick = { runTool("Clearing tiles") { withContext(Dispatchers.IO) { MapTiles.clear(app) }; "Map cache cleared." } },
                     style = ChunkyStyle.Outline,
                     compact = true,
+                )
+            }
+        }
+
+        SectionCard(header = { SectionLabel(text = "Smoothness") }) {
+            Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val frameCheck by FrameCheck.enabled.collectAsState()
+                ToggleRow("Frame check", frameCheck) { on ->
+                    generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
+                        .filterIsInstance<android.app.Activity>()
+                        .firstOrNull()
+                        ?.let { FrameCheck.setEnabled(it, on) }
+                }
+                Text(
+                    "Shows dropped frames over the app while you use it. Tap the reading to start again. " +
+                        "Judge it on a release build; a test build runs slower.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
                 )
             }
         }

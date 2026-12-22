@@ -33,6 +33,10 @@ jobs:
       - name: Debug build
         # A rising version code, above a local build's, so each test build installs as an update.
         run: ./gradlew :app:assembleDebug -PversionCode=$((1000 + GITHUB_RUN_NUMBER))
+      - name: Release build
+        # Checks what only a release build does: R8 shrinking and compiling the baseline profile.
+        # Unsigned here; tagged releases are signed by release.yml.
+        run: ./gradlew :app:assembleRelease
       - name: Keep the test APK
         uses: actions/upload-artifact@v4
         with:

@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -75,6 +74,8 @@ import dev.gdk.bumblebee.ride.TrackPlot
 import dev.gdk.bumblebee.ride.RideHistory
 import dev.gdk.bumblebee.ride.RidingDna
 import dev.gdk.bumblebee.ride.ShareMetrics
+import dev.gdk.bumblebee.ui.components.LiveNumber
+import dev.gdk.bumblebee.ui.nav.sharedCard
 import dev.gdk.bumblebee.ui.components.ChunkyButton
 import dev.gdk.bumblebee.ui.components.ChunkyIconButton
 import dev.gdk.bumblebee.ui.components.ChunkyStyle
@@ -128,18 +129,18 @@ internal fun DiscoverStrip(onOpen: (Discover) -> Unit, onYearRecap: () -> Unit) 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SectionLabel(text = "Discover")
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StripTile("Year recap", Icons.Rounded.AutoAwesome, onYearRecap)
-            Discover.entries.forEach { StripTile(it.label, it.icon) { onOpen(it) } }
+            StripTile("Year recap", Icons.Rounded.AutoAwesome, onClick = onYearRecap)
+            Discover.entries.forEach { StripTile(it.label, it.icon, Modifier.sharedCard(it.route)) { onOpen(it) } }
         }
     }
 }
 
 @Composable
-private fun StripTile(label: String, icon: ImageVector, onClick: () -> Unit) {
+private fun StripTile(label: String, icon: ImageVector, modifier: Modifier = Modifier, onClick: () -> Unit) {
     // One accent for every tile, the same dark card and bike-colour accent as the Cockpit.
     val tint = Lime
     Column(
-        Modifier
+        modifier
             .width(92.dp)
             .clip(ShapeMd)
             .background(Surface)
@@ -161,7 +162,7 @@ private fun discoverModel(): DiscoverViewModel =
 
 @Composable
 private fun DiscoverPage(title: String, onBack: () -> Unit, content: @Composable () -> Unit) {
-    BackHandler(onBack = onBack)
+    // No BackHandler: the nav host pops this screen, which lets a predictive back swipe preview it.
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -204,7 +205,7 @@ private fun RecordTile(record: PersonalRecord, modifier: Modifier, onOpenRide: (
     ) {
         Icon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = Lime, modifier = Modifier.size(20.dp))
         Text(record.title.uppercase(Locale.ENGLISH), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-        Text(record.value, style = NumberMedium, color = TextPrimary, maxLines = 1)
+        LiveNumber(record.value, style = NumberMedium, color = TextPrimary)
         Text(record.detail, style = MaterialTheme.typography.bodySmall, color = TextSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }

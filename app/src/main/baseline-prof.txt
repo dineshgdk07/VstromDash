@@ -1,0 +1,8 @@
+# Baseline profile for VstromDash's own code. Android compiles these classes ahead of time when a
+# release APK is installed, so a screen's first open and first scroll don't stutter while the
+# phone interprets and JIT-compiles them. Compose and the other libraries ship their own rules.
+# Written by hand: every UI screen and component, plus the activity and app start-up path.
+HSPLdev/gdk/bumblebee/ui/**->**(**)**
+HSPLdev/gdk/bumblebee/MainActivity;->**(**)**
+HSPLdev/gdk/bumblebee/DashApp;->**(**)**
+HSPLdev/gdk/bumblebee/widget/**->**(**)**

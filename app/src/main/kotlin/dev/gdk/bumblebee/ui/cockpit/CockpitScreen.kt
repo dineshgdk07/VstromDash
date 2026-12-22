@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -55,6 +56,8 @@ import dev.gdk.bumblebee.ble.ConnectionState
 import dev.gdk.bumblebee.ride.GpsFix
 import dev.gdk.bumblebee.ride.OnThisDay
 import dev.gdk.bumblebee.ui.cockpit.components.BikeHeroCard
+import dev.gdk.bumblebee.ui.components.LiveNumber
+import dev.gdk.bumblebee.ui.nav.sharedCard
 import dev.gdk.bumblebee.ui.components.ChunkyButton
 import dev.gdk.bumblebee.ui.components.ChunkyStyle
 import dev.gdk.bumblebee.ui.components.StatusChipTone
@@ -66,6 +69,9 @@ import dev.gdk.bumblebee.ui.components.ListRowChevron
 import dev.gdk.bumblebee.ui.components.ListRowDot
 import dev.gdk.bumblebee.ui.components.SectionCard
 import dev.gdk.bumblebee.ui.components.SectionLabel
+import dev.gdk.bumblebee.ui.components.MotionSpecs
+import dev.gdk.bumblebee.ui.components.rememberPlayOnce
+import dev.gdk.bumblebee.ui.components.routeDrawOn
 import dev.gdk.bumblebee.ui.openParkedMaps
 import dev.gdk.bumblebee.ui.theme.BlockYellow
 import dev.gdk.bumblebee.ui.theme.BumblebeeTheme
@@ -179,7 +185,7 @@ private fun CockpitContent(
                 small.forEach { page ->
                     val cell = Modifier.weight(1f).fillMaxHeight()
                     when (page) {
-                        is ContextPage.ServiceDue -> ServiceDueCard(page.due, onService, cell)
+                        is ContextPage.ServiceDue -> ServiceDueCard(page.due, onService, cell.sharedCard("garage/service"))
                         is ContextPage.Parked -> ParkedCard(page.ago, state.parkedDistance, cell) { openParkedMaps(context, page.fix) }
                         is ContextPage.LastRide -> Unit
                     }
@@ -278,7 +284,7 @@ private fun NowTile(
                 modifier = Modifier.padding(start = 6.dp),
             )
         }
-        Text(value, style = NumberMedium, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        LiveNumber(value, style = NumberMedium, color = TextPrimary)
         caption?.let {
             Text(it, style = MaterialTheme.typography.labelSmall, color = captionColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -588,25 +594,25 @@ private val LocalCardInk = staticCompositionLocalOf { OnBlock }
 
 @Composable
 private fun TrackLine(points: List<Pair<Float, Float>>, color: Color, modifier: Modifier) {
-    Canvas(modifier) {
-        val minLat = points.minOf { it.first }
-        val maxLat = points.maxOf { it.first }
-        val minLng = points.minOf { it.second }
-        val maxLng = points.maxOf { it.second }
-        val latSpan = (maxLat - minLat).takeIf { it > 0f } ?: 1f
-        val lngSpan = (maxLng - minLng).takeIf { it > 0f } ?: 1f
-        val path = Path()
-        points.forEachIndexed { index, point ->
-            val x = ((point.second - minLng) / lngSpan) * size.width
-            val y = (1f - (point.first - minLat) / latSpan) * size.height
-            if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
-        }
-        drawPath(
-            path,
-            color,
-            style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
-        )
-    }
+    // Traces itself once per ride, the first time the card shows (Full motion only).
+    val drawn by rememberPlayOnce(key = points.size to points.firstOrNull(), durationMs = MotionSpecs.DRAW_ON_MS)
+    Spacer(
+        modifier.routeDrawOn(color = color, width = 3.dp, progress = { drawn }, head = Lime) { size ->
+            val minLat = points.minOf { it.first }
+            val maxLat = points.maxOf { it.first }
+            val minLng = points.minOf { it.second }
+            val maxLng = points.maxOf { it.second }
+            val latSpan = (maxLat - minLat).takeIf { it > 0f } ?: 1f
+            val lngSpan = (maxLng - minLng).takeIf { it > 0f } ?: 1f
+            Path().apply {
+                points.forEachIndexed { index, point ->
+                    val x = ((point.second - minLng) / lngSpan) * size.width
+                    val y = (1f - (point.first - minLat) / latSpan) * size.height
+                    if (index == 0) moveTo(x, y) else lineTo(x, y)
+                }
+            }
+        },
+    )
 }
 
 private sealed interface ContextPage {
