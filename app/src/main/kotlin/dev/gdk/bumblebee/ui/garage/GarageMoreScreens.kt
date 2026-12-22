@@ -28,7 +28,7 @@ import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
+import dev.gdk.bumblebee.ui.components.ForgeSwitch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
 import dev.gdk.bumblebee.bike.BikeProfile
@@ -66,6 +66,8 @@ import dev.gdk.bumblebee.ui.components.ListRow
 import dev.gdk.bumblebee.ui.components.PillChip
 import dev.gdk.bumblebee.ui.components.SectionCard
 import dev.gdk.bumblebee.ui.components.SectionLabel
+import dev.gdk.bumblebee.ui.components.growUp
+import dev.gdk.bumblebee.ui.components.rememberReveal
 import dev.gdk.bumblebee.ui.sharecard.GarageYearCard
 import dev.gdk.bumblebee.ui.sharecard.GarageYearPainter
 import dev.gdk.bumblebee.ui.sharecard.HistoryLine
@@ -195,15 +197,16 @@ fun CostsScreen(onBack: () -> Unit, model: GarageMoreViewModel = viewModel()) {
 @Composable
 private fun SpendBars(months: List<MonthSpend>) {
     val peak = months.maxOfOrNull { it.total }?.takeIf { it > 0 } ?: 1.0
+    val reveal = rememberReveal(count = months.size)
     Row(
-        Modifier.fillMaxWidth().height(150.dp).padding(top = 12.dp),
+        Modifier.fillMaxWidth().height(150.dp).padding(top = 12.dp).then(reveal.watch),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
-        months.forEach { m ->
+        months.forEachIndexed { index, m ->
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.Bottom, horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(if (m.total > 0) compactRupees(m.total) else "", style = MaterialTheme.typography.labelSmall, color = TextSecondary, maxLines = 1)
-                Column(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.Bottom) {
+                Column(Modifier.fillMaxWidth().weight(1f).growUp { reveal.at(index) }, verticalArrangement = Arrangement.Bottom) {
                     if (m.service > 0) {
                         Box(Modifier.fillMaxWidth().fillMaxHeight((m.service / peak).toFloat().coerceIn(0.02f, 1f)).background(BlockLavender, ShapeXs))
                     }
@@ -390,7 +393,7 @@ fun PassportScreen(onBack: () -> Unit, onOpenRide: (Long) -> Unit, model: Garage
                     Text("Show $reg on the card", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
                     Text("For a buyer matching it to the RC. Leave off for social posts.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                 }
-                Switch(checked = showReg, onCheckedChange = {
+                ForgeSwitch(checked = showReg, onCheckedChange = {
                     showReg = it
                     profile.regOnHistoryCard = it
                 })

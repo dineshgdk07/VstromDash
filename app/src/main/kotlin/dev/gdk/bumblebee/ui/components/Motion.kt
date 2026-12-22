@@ -133,6 +133,9 @@ object MotionSpecs {
     /** Gauges, rings and the speed arc. A slight overshoot, settled in about 450 ms. */
     fun <T> needle(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.78f, stiffness = 120f)
 
+    /** The bottom bar's selection frame: firm, a trace of overshoot, about 300 ms. */
+    fun <T> slide(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.82f, stiffness = 420f)
+
     /** Return of a pressed face. */
     fun <T> press(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.6f)
 

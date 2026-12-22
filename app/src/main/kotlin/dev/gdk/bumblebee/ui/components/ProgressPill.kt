@@ -12,6 +12,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,7 +35,7 @@ fun ProgressPill(
     modifier: Modifier = Modifier,
     trailingIcon: ImageVector? = null,
 ) {
-    val clamped = progress.coerceIn(0f, 1f)
+    val meter by rememberMeter(progress.coerceIn(0f, 1f))
     val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val capsuleFace = 32.dp
     val capsuleDepth = 3.dp
@@ -66,14 +67,9 @@ fun ProgressPill(
                 .weight(1f)
                 .height(40.dp)
                 .clip(ShapePill)
-                .background(SurfaceRaised, ShapePill),
+                .background(SurfaceRaised, ShapePill)
+                .meterFill(Lime) { meter },
         ) {
-            Box(
-                Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth(clamped)
-                    .background(Lime, ShapePill),
-            )
             if (trailingIcon != null) {
                 Icon(
                     trailingIcon,

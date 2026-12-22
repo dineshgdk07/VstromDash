@@ -17,6 +17,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import dev.gdk.bumblebee.ui.theme.Lime
 import dev.gdk.bumblebee.ui.theme.ShapePill
@@ -36,11 +38,16 @@ fun PillChip(
     val borderColor = if (selected) Lime else Stroke
     val textColor = if (selected) Lime else TextDisabled
     val fill = if (selected) Lime.copy(alpha = 0.08f) else Color.Transparent
+    val haptic = LocalHapticFeedback.current
 
     Box(
         modifier = modifier
             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-            .clickable(enabled = enabled, onClick = onClick),
+            .clickable(enabled = enabled) {
+                // A tick only when the pick changes, like a detent on a dial.
+                if (!selected) haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                onClick()
+            },
         contentAlignment = Alignment.Center,
     ) {
         Box(

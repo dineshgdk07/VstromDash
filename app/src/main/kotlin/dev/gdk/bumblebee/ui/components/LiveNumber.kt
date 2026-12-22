@@ -29,6 +29,8 @@ fun LiveNumber(
     color: Color,
     modifier: Modifier = Modifier,
     countUp: Boolean = true,
+    // False holds the count-up back, for a page that isn't showing yet.
+    start: Boolean = true,
 ) {
     if (!motionAnimationsEnabled()) {
         Text(text, style = style, color = color, maxLines = 1, softWrap = false, modifier = modifier)
@@ -36,7 +38,7 @@ fun LiveNumber(
     }
     // Count up only once real data is in, so "—" while loading doesn't use up the first showing.
     val countable = countUp && CountUpFormat.countable(text)
-    val fraction by rememberPlayOnce(key = "count", durationMs = MotionSpecs.COUNT_UP_MS, ready = countable)
+    val fraction by rememberPlayOnce(key = "count", durationMs = MotionSpecs.COUNT_UP_MS, ready = countable && start)
     if (countable && fraction < 1f) {
         Text(CountUpFormat.at(text, fraction), style = style, color = color, maxLines = 1, softWrap = false, modifier = modifier)
     } else {

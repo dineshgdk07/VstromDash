@@ -1,5 +1,6 @@
 package dev.gdk.bumblebee.ui.video
 
+import dev.gdk.bumblebee.ui.components.SegmentBar
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
@@ -26,11 +27,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Switch
+import dev.gdk.bumblebee.ui.components.ForgeSwitch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
@@ -378,11 +378,7 @@ private fun Rendering(w: VideoExportState.Working, onCancel: () -> Unit, onLeave
     ) {
         Text(w.fraction?.let { "${(it * 100).toInt()}%" } ?: "…", style = MaterialTheme.typography.displayLarge, color = Lime)
         Text(w.step, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-        if (w.fraction != null) {
-            LinearProgressIndicator(progress = { w.fraction }, color = Lime, trackColor = SurfaceSunken, modifier = Modifier.fillMaxWidth())
-        } else {
-            LinearProgressIndicator(color = Lime, trackColor = SurfaceSunken, modifier = Modifier.fillMaxWidth())
-        }
+        SegmentBar(progress = w.fraction)
         w.secondsLeft?.let { Text("About ${clock(it.toDouble())} left", style = MaterialTheme.typography.bodyMedium, color = TextSecondary) }
         Text("It keeps going if you leave; the notification brings you back.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -501,7 +497,7 @@ private fun MusicSection(ui: StudioUi, vm: VideoStudioViewModel) {
         val track = ui.music
         if (ui.musicBusy) {
             Text("Finding the beat…", style = MaterialTheme.typography.bodyMedium, color = TextPrimary, modifier = Modifier.padding(top = 12.dp))
-            LinearProgressIndicator(color = Lime, trackColor = SurfaceSunken, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+            SegmentBar(progress = null, modifier = Modifier.padding(top = 8.dp))
         } else if (track == null) {
             Box(Modifier.padding(top = 12.dp)) {
                 ChunkyButton(text = "Choose a track", onClick = { pick.launch(arrayOf("audio/*")) }, style = ChunkyStyle.Outline, compact = true)
@@ -666,7 +662,7 @@ private fun <T> ChipRow(items: List<T>, selected: T, label: (T) -> String, onPic
 private fun Toggle(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.bodyMedium, color = TextPrimary, modifier = Modifier.weight(1f))
-        Switch(checked = value, onCheckedChange = onChange)
+        ForgeSwitch(checked = value, onCheckedChange = onChange)
     }
 }
 

@@ -1,5 +1,6 @@
 package dev.gdk.bumblebee.ui.components
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -15,8 +16,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,17 +58,40 @@ fun ForgeBottomNav(
     onItemClick: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // A lime frame behind the selected tab slides to the next one on a firm spring, with a light
+    // tick; drawn behind the row, so the slide never re-lays out the bar.
+    val selected = items.indexOfFirst { it.selected }
+    val moving = motionAnimationsEnabled()
+    val slot = remember { Animatable(selected.coerceAtLeast(0).toFloat()) }
+    LaunchedEffect(selected, moving) {
+        if (selected < 0) return@LaunchedEffect
+        if (moving) slot.animateTo(selected.toFloat(), MotionSpecs.slide()) else slot.snapTo(selected.toFloat())
+    }
+    val haptic = LocalHapticFeedback.current
     Row(
         modifier = modifier
             .fillMaxWidth()
             .height(72.dp)
-            .background(Canvas),
+            .background(Canvas)
+            .drawBehind {
+                if (selected < 0 || items.isEmpty()) return@drawBehind
+                val w = size.width / items.size
+                val inset = 6.dp.toPx()
+                val corner = CornerRadius(14.dp.toPx())
+                val topLeft = Offset(slot.value * w + inset, inset)
+                val box = Size(w - inset * 2, size.height - inset * 2)
+                drawRoundRect(Lime.copy(alpha = 0.10f), topLeft, box, corner)
+                drawRoundRect(Lime.copy(alpha = 0.55f), topLeft, box, corner, style = Stroke(1.dp.toPx()))
+            },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         items.forEachIndexed { index, item ->
             ForgeBottomNavSlot(
                 item = item,
-                onClick = { onItemClick(index) },
+                onClick = {
+                    if (!item.selected) haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                    onItemClick(index)
+                },
                 modifier = Modifier.weight(1f),
             )
         }

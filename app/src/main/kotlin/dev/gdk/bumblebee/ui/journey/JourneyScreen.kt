@@ -36,7 +36,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
+import dev.gdk.bumblebee.ui.components.ForgeSwitch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -467,7 +467,7 @@ private fun PrefsCard(state: JourneyUi, onAuto: (Boolean) -> Unit, onBig: (BigMo
                     Text("Record when Maps starts", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
                     Text("Starts a ride if nothing is recording yet", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                 }
-                Switch(checked = state.autoRecord, onCheckedChange = onAuto)
+                ForgeSwitch(checked = state.autoRecord, onCheckedChange = onAuto)
             }
             Text("Big view for night and rain", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -735,7 +735,7 @@ private fun ClusterCheckSheet(
             CheckLine("Bike", linked, if (linked) "Linked" else "Not linked")
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Send Maps' turns to the bike", style = MaterialTheme.typography.bodyMedium, color = TextPrimary, modifier = Modifier.weight(1f))
-                Switch(checked = toCluster, onCheckedChange = onToggleCluster)
+                ForgeSwitch(checked = toCluster, onCheckedChange = onToggleCluster)
             }
             SectionLabel(text = "Test an arrow")
             Text(

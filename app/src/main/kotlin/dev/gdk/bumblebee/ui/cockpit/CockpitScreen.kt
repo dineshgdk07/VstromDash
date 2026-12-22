@@ -72,6 +72,11 @@ import dev.gdk.bumblebee.ui.components.SectionLabel
 import dev.gdk.bumblebee.ui.components.MotionSpecs
 import dev.gdk.bumblebee.ui.components.rememberPlayOnce
 import dev.gdk.bumblebee.ui.components.routeDrawOn
+import dev.gdk.bumblebee.ui.components.meterFill
+import dev.gdk.bumblebee.ui.components.rememberMeter
+import dev.gdk.bumblebee.ui.components.shakeOnce
+import dev.gdk.bumblebee.ui.components.StaggerItem
+import dev.gdk.bumblebee.ui.components.rememberStagger
 import dev.gdk.bumblebee.ui.openParkedMaps
 import dev.gdk.bumblebee.ui.theme.BlockYellow
 import dev.gdk.bumblebee.ui.theme.BumblebeeTheme
@@ -134,24 +139,29 @@ private fun CockpitContent(
         CockpitRidePhase.Live -> "View live ride" to onLiveRide
     }
 
+    // The first tiles enter one after another the first time the Cockpit opens.
+    val stagger = rememberStagger()
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .then(stagger.watch)
             .verticalScroll(rememberScrollState())
             .padding(top = 8.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        BikeHeroCard(
-            model = "V-Strom 250 SX",
-            connection = state.connection,
-            verdict = readinessShout(state.readiness),
-            score = state.readiness,
-            onOpen = { readinessOpen = true },
-        )
-        ChunkyButton(text = cta, onClick = onCta, style = ChunkyStyle.Coral)
+        StaggerItem(stagger, 0) {
+            BikeHeroCard(
+                model = "V-Strom 250 SX",
+                connection = state.connection,
+                verdict = readinessShout(state.readiness),
+                score = state.readiness,
+                onOpen = { readinessOpen = true },
+            )
+        }
+        StaggerItem(stagger, 1) { ChunkyButton(text = cta, onClick = onCta, style = ChunkyStyle.Coral) }
         state.suggestion?.let { SuggestionBanner(it) }
-        RightNow(state)
-        TripComputer(state)
+        StaggerItem(stagger, 2) { RightNow(state) }
+        StaggerItem(stagger, 3) { TripComputer(state) }
         if (state.warnings.isNotEmpty()) {
             SectionCard(header = { SectionLabel(text = "Heads up", count = state.warnings.size) }) {
                 state.warnings.forEachIndexed { index, warning ->
@@ -175,9 +185,9 @@ private fun CockpitContent(
         // Three cards at most, so all of them show at once: last ride full width, the rest paired below.
         val lastRide = pages.filterIsInstance<ContextPage.LastRide>().firstOrNull()
         val small = pages.filter { it !is ContextPage.LastRide }
-        lastRide?.let { page -> LastRideCard(page.ride) { onOpenLastRide(page.ride.id) } }
-        state.onThisDay?.let { memory -> OnThisDayCard(memory) { onOpenLastRide(memory.rideId) } }
-        if (small.isNotEmpty()) {
+        lastRide?.let { page -> StaggerItem(stagger, 4) { LastRideCard(page.ride) { onOpenLastRide(page.ride.id) } } }
+        state.onThisDay?.let { memory -> StaggerItem(stagger, 5) { OnThisDayCard(memory) { onOpenLastRide(memory.rideId) } } }
+        if (small.isNotEmpty()) StaggerItem(stagger, 5) {
             Row(
                 Modifier.fillMaxWidth().height(IntrinsicSize.Min),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -289,9 +299,10 @@ private fun NowTile(
             Text(it, style = MaterialTheme.typography.labelSmall, color = captionColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         progress?.let { fraction ->
-            Box(Modifier.fillMaxWidth().height(4.dp).clip(ShapePill).background(StrokeColor)) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(fraction.coerceIn(0.02f, 1f)).background(Lime, ShapePill))
-            }
+            val meter by rememberMeter(fraction.coerceIn(0.02f, 1f))
+            Box(
+                Modifier.fillMaxWidth().height(4.dp).clip(ShapePill).background(StrokeColor).meterFill(Lime) { meter },
+            )
         }
     }
 }
@@ -490,21 +501,17 @@ private fun ServiceDueCard(due: CockpitServiceDue, onClick: () -> Unit, modifier
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 12.dp),
         )
+        val meter by rememberMeter(due.due.fraction.coerceIn(0f, 1f))
         Box(
             Modifier
                 .padding(top = 8.dp)
                 .fillMaxWidth()
                 .height(8.dp)
+                .shakeOnce(due.due.tone == StatusChipTone.Overdue)
                 .clip(ShapePill)
-                .background(LocalCardInk.current.copy(alpha = 0.15f)),
-        ) {
-            Box(
-                Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth(due.due.fraction.coerceIn(0f, 1f))
-                    .background(if (due.due.tone == StatusChipTone.Overdue) Danger else LocalCardInk.current, ShapePill),
-            )
-        }
+                .background(LocalCardInk.current.copy(alpha = 0.15f))
+                .meterFill(if (due.due.tone == StatusChipTone.Overdue) Danger else LocalCardInk.current) { meter },
+        )
         Text(
             text = due.due.caption,
             style = MaterialTheme.typography.bodyMedium,

@@ -1,5 +1,6 @@
 package dev.gdk.bumblebee.ui.garage
 
+import dev.gdk.bumblebee.ui.components.StatusHaptics
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -27,7 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
+import dev.gdk.bumblebee.ui.components.ForgeSwitch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -68,6 +69,7 @@ fun GarageSettingsScreen(
     model: GarageSettingsViewModel = viewModel(),
 ) {
     val state by model.ui.collectAsStateWithLifecycle()
+    StatusHaptics(state.status)
     val context = LocalContext.current
     var advanced by rememberSaveable { mutableStateOf(false) }
     if (advanced) {
@@ -233,7 +235,7 @@ fun GarageSettingsScreen(
                         color = TextPrimary,
                         modifier = Modifier.weight(1f),
                     )
-                    Switch(checked = state.remindersEnabled, onCheckedChange = model::setRemindersEnabled)
+                    ForgeSwitch(checked = state.remindersEnabled, onCheckedChange = model::setRemindersEnabled)
                 }
                 GarageField(state.remindDays, model::setRemindDays, "Days ahead", KeyboardType.Number)
                 GarageField(state.remindKm, model::setRemindKm, "Km ahead", KeyboardType.Number)
@@ -260,7 +262,7 @@ fun GarageSettingsScreen(
                         color = TextPrimary,
                         modifier = Modifier.weight(1f),
                     )
-                    Switch(checked = state.autoConnect, onCheckedChange = model::setAutoConnect)
+                    ForgeSwitch(checked = state.autoConnect, onCheckedChange = model::setAutoConnect)
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -269,7 +271,7 @@ fun GarageSettingsScreen(
                         color = TextPrimary,
                         modifier = Modifier.weight(1f),
                     )
-                    Switch(checked = state.sharePrompt, onCheckedChange = model::setSharePrompt)
+                    ForgeSwitch(checked = state.sharePrompt, onCheckedChange = model::setSharePrompt)
                 }
                 ChunkyButton(text = "Do not auto-connect today", onClick = model::skipAutoConnectToday, style = ChunkyStyle.Outline)
                 Text(
@@ -288,7 +290,7 @@ fun GarageSettingsScreen(
                         color = TextPrimary,
                         modifier = Modifier.weight(1f),
                     )
-                    Switch(checked = state.crashDetection, onCheckedChange = model::setCrashDetection)
+                    ForgeSwitch(checked = state.crashDetection, onCheckedChange = model::setCrashDetection)
                 }
                 Text(
                     "Alarms only when a hard impact above 20 km/h is followed by a stop, no riding for a while, and the phone ending up turned over (the bike or you are down). A bump and a red light won't do it. You get ${dev.gdk.bumblebee.dev.AdvancedPrefs(context).crashCountdownS} s to tap I'm OK before your contacts are texted with your location. A best-effort aid, not a certified emergency device.",
@@ -387,7 +389,7 @@ fun GarageSettingsScreen(
                         color = TextPrimary,
                         modifier = Modifier.weight(1f),
                     )
-                    Switch(checked = state.mapsNavToCluster, onCheckedChange = model::setMapsNavToCluster)
+                    ForgeSwitch(checked = state.mapsNavToCluster, onCheckedChange = model::setMapsNavToCluster)
                 }
             }
         }

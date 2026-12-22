@@ -1,11 +1,10 @@
 package dev.gdk.bumblebee.ui.transfer
 
+import dev.gdk.bumblebee.ui.components.SegmentBar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.material3.LinearProgressIndicator
-import dev.gdk.bumblebee.ui.theme.SurfaceSunken
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -117,11 +116,10 @@ private fun TransferBody(
                     Text(ui.step, style = MaterialTheme.typography.titleMedium, color = TextPrimary, modifier = Modifier.weight(1f))
                     ui.progress?.let { Text("${(it * 100).toInt()}%", style = MaterialTheme.typography.titleMedium, color = Lime) }
                 }
-                if (working && ui.progress == null) {
-                    LinearProgressIndicator(color = Lime, trackColor = SurfaceSunken, modifier = Modifier.fillMaxWidth())
-                } else {
-                    LinearProgressIndicator(progress = { ui.progress ?: 0f }, color = if (ui.phase == TransferPhase.HELD) Danger else Lime, trackColor = SurfaceSunken, modifier = Modifier.fillMaxWidth())
-                }
+                SegmentBar(
+                    progress = if (working && ui.progress == null) null else ui.progress ?: 0f,
+                    color = if (ui.phase == TransferPhase.HELD) Danger else Lime,
+                )
                 if (working) Text("Keep this screen open until it finishes.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
             }
         }

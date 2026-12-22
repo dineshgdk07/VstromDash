@@ -123,8 +123,8 @@ Gap inside a bento grid **12dp**. Icon tiles **64dp** square with a 28dp icon. M
   `LongPress`/`TextHandleMove` light tick. Release springs back (`spring(dampingRatio = 0.6f)`).
 - Springs live in `MotionSpecs` (`ui/components/Motion.kt`): **press** (as above), **settle**
   (critically damped, about 350 ms: screen changes, cards growing into screens) and **needle**
-  (damping 0.78, a slight overshoot like a real gauge: speed arc, rings, meters). Nothing else
-  bounces.
+  (damping 0.78, a slight overshoot like a real gauge: speed arc, rings, meters) and **slide**
+  (the bottom bar's frame). Nothing else bounces.
 - Screen changes (`NavMotion.kt`): tabs slide a third of the width over 220 ms. A card that opens a
   detail screen shares its bounds with it (`Modifier.sharedCard(route)`), so the card grows into the
   screen and back (or a predictive back swipe) shrinks it home.
@@ -132,8 +132,18 @@ Gap inside a bento grid **12dp**. Icon tiles **64dp** square with a 28dp icon. M
   only while the warning is on.
 - One-off flourishes play once when their content first appears: numbers count up and then roll
   their changed digits (`LiveNumber`), routes trace themselves (`routeDrawOn`), and the bike link's
-  start-up sequence runs when the link goes live (`rememberLinkStartUp`). Tiles entering a screen
-  may stagger-fade (40ms per tile, max 6).
+  start-up sequence runs when the link goes live (`rememberLinkStartUp`). The Cockpit's and
+  Garage's first tiles lift in one after another (`StaggerItem`: 40 ms apart, at most 6).
+- Charts enter once, when they first scroll into view (`rememberReveal`): bars grow from their
+  base 25 to 40 ms apart, lines sweep in left to right, rings fill. Gauges and meters move between
+  values on the needle spring (`rememberMeter`, `meterFill`); an overdue meter shakes once.
+- The bottom bar's lime frame slides to the picked tab (**slide** spring, damping 0.82, about
+  300 ms). Dialogs settle in from 92% over a fading scrim. Waits show a segmented bar
+  (`SegmentBar`): segments fill with real progress, or one lit segment steps along a third of a
+  second at a time when the length is unknown.
+- Haptics: switches tick on and off (`ForgeSwitch`), chips, tabs and recap pages tick as the pick
+  changes, a save confirms and a refused form rejects (`StatusHaptics`). Every one comes from a
+  touch; nothing buzzes on its own.
 - Animate in the draw or layer step, never by re-measuring layout, and read animated values inside
   draw blocks.
 - Motion level (Settings → Motion): **Full**, **Calm** (screen changes, presses and live gauges, no

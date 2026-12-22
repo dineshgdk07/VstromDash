@@ -46,6 +46,8 @@ import dev.gdk.bumblebee.ride.RideScore
 import dev.gdk.bumblebee.ride.TrackPlot
 import dev.gdk.bumblebee.ui.components.SectionCard
 import dev.gdk.bumblebee.ui.components.SectionLabel
+import dev.gdk.bumblebee.ui.components.rememberReveal
+import dev.gdk.bumblebee.ui.components.sweepIn
 import dev.gdk.bumblebee.ui.theme.BlockLavender
 import dev.gdk.bumblebee.ui.theme.BlockYellow
 import dev.gdk.bumblebee.ui.theme.Danger
@@ -172,11 +174,12 @@ internal fun RideScoreCard(score: RideScore) {
     }
     SectionCard(header = { SectionLabel(text = "Ride score") }) {
         Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(72.dp), contentAlignment = Alignment.Center) {
+            val reveal = rememberReveal(durationMs = 600)
+            Box(Modifier.size(72.dp).then(reveal.watch), contentAlignment = Alignment.Center) {
                 Canvas(Modifier.size(72.dp)) {
                     val stroke = 7.dp.toPx()
                     drawArc(GridStroke, -90f, 360f, false, style = Stroke(stroke))
-                    drawArc(tone, -90f, 360f * score.score / 100f, false, style = Stroke(stroke, cap = StrokeCap.Round))
+                    drawArc(tone, -90f, 360f * score.score / 100f * reveal.at(), false, style = Stroke(stroke, cap = StrokeCap.Round))
                 }
                 Text("${score.score}", style = NumberMedium, color = TextPrimary)
             }
@@ -277,10 +280,13 @@ internal fun SpeedElevationChart(track: List<GpsFix>, onSeek: (Long) -> Unit) {
                     )
                 }
             }
+            val reveal = rememberReveal(durationMs = 700)
             Canvas(
                 Modifier
                     .fillMaxWidth()
                     .height(150.dp)
+                    .then(reveal.watch)
+                    .sweepIn { reveal.at() }
                     .pointerInput(points) { detectTapGestures { pick(it.x, size.width.toFloat()) } }
                     .pointerInput(points) {
                         detectHorizontalDragGestures { change, _ -> pick(change.position.x, size.width.toFloat()) }
