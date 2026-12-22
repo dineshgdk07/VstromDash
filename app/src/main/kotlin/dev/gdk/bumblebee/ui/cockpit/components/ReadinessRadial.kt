@@ -38,10 +38,12 @@ fun ReadinessRadial(
     score: ReadinessScore,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    // Multiplies the arc while the bike link's start-up sequence sweeps it up; read while drawing.
+    sweepScale: () -> Float = { 1f },
 ) {
     val arc = bandColor(score.band)
     if (compact) {
-        ReadinessRing(score, arc, modifier)
+        ReadinessRing(score, arc, modifier, sweepScale)
         return
     }
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -73,7 +75,7 @@ fun ReadinessRadial(
                     val stroke = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Round)
                     drawArc(SurfaceRaised, 145f, 250f, false, style = stroke)
                     if (score.band != ReadinessBand.COMPUTING) {
-                        val sweep = 250f * (score.percent.coerceIn(0, 100) / 100f)
+                        val sweep = (250f * (score.percent.coerceIn(0, 100) / 100f) * sweepScale()).coerceIn(0f, 250f)
                         drawArc(arc, 145f, sweep, false, style = stroke)
                     }
                 }
@@ -88,13 +90,13 @@ fun ReadinessRadial(
 }
 
 @Composable
-private fun ReadinessRing(score: ReadinessScore, arc: Color, modifier: Modifier) {
+private fun ReadinessRing(score: ReadinessScore, arc: Color, modifier: Modifier, sweepScale: () -> Float) {
     Box(modifier.size(56.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(56.dp)) {
             val stroke = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
             drawArc(SurfaceRaised, 145f, 250f, false, style = stroke)
             if (score.band != ReadinessBand.COMPUTING) {
-                val sweep = 250f * (score.percent.coerceIn(0, 100) / 100f)
+                val sweep = (250f * (score.percent.coerceIn(0, 100) / 100f) * sweepScale()).coerceIn(0f, 250f)
                 drawArc(arc, 145f, sweep, false, style = stroke)
             }
         }
