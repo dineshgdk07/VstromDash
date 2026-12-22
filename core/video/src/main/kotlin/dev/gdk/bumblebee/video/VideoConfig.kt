@@ -77,6 +77,11 @@ data class VideoConfig(
     val clouds: Double = 0.3,
     /** Lakes, reservoirs and sea found in the terrain, with reflections. */
     val water: Boolean = true,
+    /**
+     * 3D buildings along the route from open map data, on top of the terrain. When none can be
+     * had for an area, the video shows terrain only.
+     */
+    val buildings: Boolean = false,
     /** Towns along the route, pinned in 3D as they come into view. */
     val placeLabels: Boolean = true,
     val vignette: Boolean = true,
@@ -134,9 +139,9 @@ data class VideoConfig(
                 trailColor = TrailColor.ACCENT, trailLegend = false, milestones = false, beatPulse = 0.0,
             )
         }
-        // Music is the rider's own, not part of a look.
+        // Music is the rider's own, not part of a look; buildings are a choice of map data.
         return base.copy(
-            preset = p, shape = shape, lengthS = lengthS, title = title,
+            preset = p, shape = shape, lengthS = lengthS, title = title, buildings = buildings,
             music = music, musicVolume = musicVolume, musicStartS = musicStartS, musicFadeS = musicFadeS, beatSync = beatSync,
         )
     }
@@ -175,6 +180,7 @@ data class VideoConfig(
         "timeOfDay" to timeOfDay,
         "clouds" to clouds,
         "water" to water,
+        "buildings" to buildings,
         "placeLabels" to placeLabels,
         "vignette" to vignette,
         "grain" to grain,
@@ -231,6 +237,7 @@ data class VideoConfig(
                 timeOfDay = b("timeOfDay", d.timeOfDay),
                 clouds = n("clouds", d.clouds),
                 water = b("water", d.water),
+                buildings = b("buildings", d.buildings),
                 placeLabels = b("placeLabels", d.placeLabels),
                 vignette = b("vignette", d.vignette),
                 grain = b("grain", d.grain),

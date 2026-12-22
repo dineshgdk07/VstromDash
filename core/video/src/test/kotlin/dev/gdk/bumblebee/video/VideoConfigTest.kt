@@ -37,4 +37,12 @@ class VideoConfigTest {
         val a = c.withPreset(VideoPreset.ADVENTURE)
         assertTrue(a.hud && a.exaggeration!! > 2)
     }
+
+    @Test fun `buildings are off by default, round trip and survive a preset`() {
+        assertEquals(false, VideoConfig().buildings)
+        val on = VideoConfig(buildings = true)
+        assertEquals(true, VideoConfig.decode(on.encode()).buildings)
+        assertEquals(false, VideoConfig.decode("buildings=maybe").buildings)
+        assertEquals(true, on.withPreset(VideoPreset.MINIMAL).buildings)
+    }
 }
