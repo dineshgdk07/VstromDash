@@ -27,4 +27,24 @@ object GpsCapturePolicy {
 
     fun pace(stationaryForMs: Long): GpsPace =
         if (stationaryForMs >= STATIONARY_AFTER_MS) GpsPace.Parked else GpsPace.Tracking
+
+    /** While stopped (at a signal, in a jam), a fix is saved this often at most. */
+    const val STOPPED_SAVE_MS = 5_000L
+
+    /** A stopped fix that has drifted this far from the last saved one is saved anyway. */
+    const val STOPPED_DRIFT_M = 10.0
+
+    /**
+     * Whether to save [fix] in the ride's track, given the [lastSaved] one. Every fix still feeds
+     * the live ride figures; this only keeps a stop at a signal from writing one row a second.
+     * A fix with no speed is always saved.
+     */
+    fun shouldSave(fix: GpsFix, lastSaved: GpsFix?): Boolean {
+        if (lastSaved == null) return true
+        val speed = fix.speedMps ?: return true
+        val lastSpeed = lastSaved.speedMps ?: return true
+        if (speed >= MOVING_SPEED_MPS || lastSpeed >= MOVING_SPEED_MPS) return true
+        if (fix.ts - lastSaved.ts >= STOPPED_SAVE_MS) return true
+        return Geo.haversineMeters(fix.lat, fix.lng, lastSaved.lat, lastSaved.lng) >= STOPPED_DRIFT_M
+    }
 }

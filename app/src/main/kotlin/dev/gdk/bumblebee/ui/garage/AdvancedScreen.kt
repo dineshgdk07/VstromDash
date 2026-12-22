@@ -263,6 +263,46 @@ fun AdvancedScreen(onBack: () -> Unit) {
                         "Freed ${mb(bytes)}."
                     }
                 }
+                val storage = remember { dev.gdk.bumblebee.upkeep.StoragePrefs(app) }
+                val thinned = remember(tick) { storage.ridesThinned }
+                val thinOn = remember(tick) { storage.thinOldTracks }
+                ToggleRow("Lighter tracks for rides older than 12 months", thinOn) {
+                    storage.thinOldTracks = it
+                    tick++
+                }
+                Tool(
+                    "Tidy ride storage now",
+                    "Builds map previews for older rides" +
+                        (if (thinOn) ", thins tracks older than 12 months to a point every 5 seconds plus bends and stops, and compacts the database" else "") +
+                        ". It also runs by itself while the phone charges." +
+                        (if (thinned > 0) " So far: $thinned rides thinned, ${storage.pointsRemoved} points removed." else ""),
+                ) {
+                    val thinNow = storage.thinOldTracks
+                    confirm = Confirm(
+                        "Tidy ride storage?",
+                        if (thinNow) {
+                            "Rides older than 12 months keep a point every 5 seconds plus every bend, stop and start. " +
+                                "Their distance, times and speeds don't change, and maps look the same. Old ride replays get a smoother line. This can't be undone."
+                        } else {
+                            "Builds map previews for older rides. No track points are removed."
+                        },
+                        "Tidy",
+                    ) {
+                        if (app.capture.isRecording) return@Confirm "Finish the ride that's recording first."
+                        val before = app.capture.databaseBytes()
+                        val built = dev.gdk.bumblebee.upkeep.Upkeep.buildPreviews(app)
+                        var removed = 0L
+                        if (thinNow) {
+                            removed = dev.gdk.bumblebee.upkeep.Upkeep.thin(app, storage, System.currentTimeMillis())
+                            if (removed > 0 && app.filesDir.usableSpace > before + 64L * 1024 * 1024) {
+                                app.capture.vacuum()
+                                storage.compacted()
+                            }
+                        }
+                        val after = app.capture.databaseBytes()
+                        "Previews for $built rides, $removed old points removed. Database ${mb(before)} → ${mb(after)}."
+                    }
+                }
                 Tool("Refresh widgets", "Redraws every home-screen widget now.") {
                     HomeWidgets.refreshAll(app)
                     status = "Widgets refreshed."

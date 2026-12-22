@@ -85,7 +85,8 @@ class DiscoverViewModel(application: Application) : AndroidViewModel(application
         val built = withContext(Dispatchers.IO) {
             val entities = app.capture.finishedRides().filter { !it.isDemo && it.mergedIntoId == null }
             val rides = entities.map(RideEntity::toFact)
-            val tracks = entities.associate { it.id to TrackPlot.downsample(app.capture.trackForRide(it.id), 300) }
+            // Saved map previews (300 points a ride), so all-time territory doesn't read every fix ever recorded.
+            val tracks = app.capture.previewTracks(entities.map { it.id }, 300)
             val territory = RideHistory.territory(rides, tracks)
             val newGround = { r: RideFact -> RideHistory.foundNewGround(r, territory, tracks) }
             val mostRuns = app.capture.routeStats().filter { !it.isUntracked }.maxOfOrNull { it.runCount } ?: 0

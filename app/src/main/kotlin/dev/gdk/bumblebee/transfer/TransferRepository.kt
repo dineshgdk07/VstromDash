@@ -3,6 +3,9 @@ package dev.gdk.bumblebee.transfer
 import dev.gdk.bumblebee.ble.android.BikePrefs
 import dev.gdk.bumblebee.data.local.SnapshotArchive
 import dev.gdk.bumblebee.snapshot.Clash
+import dev.gdk.bumblebee.snapshot.PackInfo
+import dev.gdk.bumblebee.snapshot.planChainApply
+import dev.gdk.bumblebee.snapshot.rideKey
 import dev.gdk.bumblebee.snapshot.PackIssue
 import dev.gdk.bumblebee.snapshot.RowAction
 import dev.gdk.bumblebee.snapshot.SnapshotBundle
@@ -54,9 +57,26 @@ interface TransferGateway {
     suspend fun writeTo(out: OutputStream, events: TransferEvents = TransferEvents.NONE): Long
     suspend fun inspect(input: InputStream, events: TransferEvents = TransferEvents.NONE): BringIn
 
-    /** Brings a pack in; returns what it did, line by line. */
-    suspend fun commit(bundle: SnapshotBundle, overwriteClashes: Boolean, events: TransferEvents = TransferEvents.NONE): List<String>
+    /**
+     * Brings a pack in; returns what it did, line by line. With [before] (the phone as it was
+     * before the full pack of the same restore), [bundle] is that pack's weekly add-on.
+     */
+    suspend fun commit(
+        bundle: SnapshotBundle,
+        overwriteClashes: Boolean,
+        events: TransferEvents = TransferEvents.NONE,
+        before: SnapshotBundle? = null,
+    ): List<String>
+
+    /** This phone's rides, fuel log and papers as they are now, without tracks. */
+    suspend fun phoneNow(): SnapshotBundle
+
+    /** Writes a pack of [info]'s kind; says which rides and scans went in, for the next add-on. */
+    suspend fun writePack(out: OutputStream, info: PackInfo, events: TransferEvents = TransferEvents.NONE): PackWritten
 }
+
+/** What a written pack held: its size, and the rides (by id here) and scans in it. */
+data class PackWritten(val bytes: Long, val rideIds: Set<Long>, val files: Set<String>)
 
 class TransferRepository(
     private val archive: SnapshotArchive,
@@ -91,14 +111,25 @@ class TransferRepository(
         return PackPreview(bundle, issues, bundle.rides.size, distanceKm, fillCount)
     }
 
-    override suspend fun writeTo(out: OutputStream, events: TransferEvents): Long {
+    override suspend fun writeTo(out: OutputStream, events: TransferEvents): Long =
+        writePack(out, PackInfo(), events).bytes
+
+    override suspend fun writePack(out: OutputStream, info: PackInfo, events: TransferEvents): PackWritten {
         events.step("Reading your rides, garage and settings", null)
         val packed = preview()
         val counted = CountingStream(out)
-        writeSnapshot(counted, packed.bundle, buildType, System.currentTimeMillis(), progress(events))
+        val bundle = packed.bundle.copy(pack = info)
+        writeSnapshot(counted, bundle, buildType, System.currentTimeMillis(), progress(events))
         counted.flush()
-        return counted.count
+        return PackWritten(
+            bytes = counted.count,
+            rideIds = bundle.rides.mapTo(HashSet()) { it.id },
+            files = bundle.files.mapTo(HashSet()) { it.relativePath },
+        )
     }
+
+    override suspend fun phoneNow(): SnapshotBundle =
+        archive.capture(withRows = false).bundle.copy(prefs = prefs.toSnapshotPrefs(widget.read()))
 
     override suspend fun inspect(input: InputStream, events: TransferEvents): BringIn {
         // A new pack replaces whatever an earlier, abandoned one left behind.
@@ -108,22 +139,42 @@ class TransferRepository(
             is SnapshotRead.Rejected -> BringIn.Failed(read.message, read.log)
             is SnapshotRead.Ready -> {
                 events.step("Comparing with what's on this phone", null)
-                val here = archive.capture(withRows = false).bundle.copy(prefs = prefs.toSnapshotPrefs(widget.read()))
+                val here = phoneNow()
+                // An add-on has no tracks for rides its full pack holds, so those must be here first.
+                if (read.bundle.pack.isAddOn) {
+                    val hereKeys = here.rides.mapTo(HashSet()) { rideKey(it.remoteId, it.startTs) }
+                    val missing = read.bundle.rides.filter { it.id in read.bundle.pack.lightRides && rideKey(it.remoteId, it.startTs) !in hereKeys }
+                    if (missing.isNotEmpty()) {
+                        spoolDir?.deleteRecursively()
+                        return BringIn.Failed(ADDON_ALONE, missing.take(20).map { "needs full pack: ride ${rideKey(it.remoteId, it.startTs)}" })
+                    }
+                }
                 val plan = planApply(read.bundle, here, overwriteClashes = false)
                 if (plan.clashes.isEmpty()) BringIn.Ready(read.bundle) else BringIn.Held(read.bundle, plan.clashes)
             }
         }
     }
 
-    override suspend fun commit(bundle: SnapshotBundle, overwriteClashes: Boolean, events: TransferEvents): List<String> {
-        val here = archive.capture(withRows = false).bundle.copy(prefs = prefs.toSnapshotPrefs(widget.read()))
-        val plan = planApply(bundle, here, overwriteClashes)
+    override suspend fun commit(
+        bundle: SnapshotBundle,
+        overwriteClashes: Boolean,
+        events: TransferEvents,
+        before: SnapshotBundle?,
+    ): List<String> {
+        val here = phoneNow()
+        val plan = if (before != null) planChainApply(bundle, here, before, overwriteClashes) else planApply(bundle, here, overwriteClashes)
         val steps = 9f
         var n = 0
-        archive.apply(bundle, overwriteClashes) { step -> events.step(step, (++n / steps).coerceAtMost(0.9f)) }
+        archive.apply(bundle, overwriteClashes, onStep = { step -> events.step(step, (++n / steps).coerceAtMost(0.9f)) }, before = before)
         val done = mutableListOf<String>()
-        val added = plan.rides.count { it.action != RowAction.KEEP }
-        done += "Rides: $added brought in" + if (added < bundle.rides.size) ", ${bundle.rides.size - added} already here" else ""
+        if (before != null) {
+            val newer = plan.rides.count { it.action == RowAction.REPLACE }
+            val added = plan.rides.count { it.action == RowAction.ADD }
+            done += "Weekly add-on: $added newer rides, $newer rides updated"
+        } else {
+            val added = plan.rides.count { it.action != RowAction.KEEP }
+            done += "Rides: $added brought in" + if (added < bundle.rides.size) ", ${bundle.rides.size - added} already here" else ""
+        }
         done += "Fuel log: ${plan.fuels.count { it.action != RowAction.KEEP }} entries"
         done += "Garage papers: ${plan.documents.count { it.action != RowAction.KEEP }}, service log: ${plan.services.count { it.action != RowAction.KEEP }}"
         val withSettings = plan.prefs == RowAction.ADD || plan.prefs == RowAction.REPLACE
@@ -163,6 +214,8 @@ class TransferRepository(
     private companion object {
         const val OPEN_RIDE_BLOCK = "Finish or discard the open ride before packing."
         const val MISSING_SCAN_BLOCK = "A paper is missing its scan."
+        const val ADDON_ALONE = "This is a weekly add-on: it only has what changed since its full pack. " +
+            "Use Restore from backup folder, which brings in the full pack first and then this."
 
         /** The pack without a ride still being recorded, and nothing that points at it. */
         fun withoutOpenRides(b: SnapshotBundle): SnapshotBundle {

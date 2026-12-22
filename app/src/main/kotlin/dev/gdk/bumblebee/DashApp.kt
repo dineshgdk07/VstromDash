@@ -48,6 +48,9 @@ class DashApp : Application() {
             capture.restoreFuelDetector()
             capture.recoverUnfinishedRides()
             capture.lastParked()?.let { weather.maybeRefresh(it.lat, it.lng) }
+            // Map previews for rides from before they existed, a batch at a time in the background.
+            runCatching { dev.gdk.bumblebee.upkeep.Upkeep.buildPreviews(this@DashApp) }
         }
+        runCatching { dev.gdk.bumblebee.upkeep.UpkeepJobService.schedule(this) }
     }
 }

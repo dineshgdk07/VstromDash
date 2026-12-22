@@ -104,6 +104,30 @@ class TransferRepositoryTest {
         replaced.db.close()
     }
 
+    @Test
+    fun `a weekly add-on on its own is refused, and says to restore from the folder`() = runTest {
+        val home = repo()
+        val old = home.db.rideDao().insert(RideEntity(startTs = 10L, endTs = 11L))
+        home.db.trackDao().insert(point(old, 1.0))
+        val written = home.repository.writePack(ByteArrayOutputStream(), dev.gdk.bumblebee.snapshot.PackInfo())
+        assertEquals(setOf(old), written.rideIds)
+        home.db.rideDao().insert(RideEntity(startTs = 20L, endTs = 21L))
+        val addOn = ByteArrayOutputStream().also {
+            home.repository.writePack(
+                it,
+                dev.gdk.bumblebee.snapshot.PackInfo(dev.gdk.bumblebee.snapshot.PackInfo.KIND_ADDON, "c", 1L, lightRides = written.rideIds),
+            )
+        }.toByteArray()
+        home.db.close()
+
+        val newPhone = repo()
+        val result = newPhone.repository.inspect(ByteArrayInputStream(addOn))
+        assertTrue(result is BringIn.Failed)
+        assertTrue((result as BringIn.Failed).message.contains("Restore from backup folder"))
+        assertTrue(newPhone.db.rideDao().allNewestFirst().isEmpty())
+        newPhone.db.close()
+    }
+
     private fun point(rideId: Long, lat: Double) = TrackPointEntity(
         rideId = rideId, ts = 1L, lat = lat, lng = 0.0, altitudeM = null, bearingDeg = null, speedMps = null, accuracyM = null,
     )

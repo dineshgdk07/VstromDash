@@ -25,7 +25,10 @@ class TransferViewModelTest {
         override suspend fun preview() = error("unused")
         override suspend fun writeTo(out: OutputStream, events: TransferEvents) = 0L
         override suspend fun inspect(input: InputStream, events: TransferEvents) = error("unused")
-        override suspend fun commit(bundle: SnapshotBundle, overwriteClashes: Boolean, events: TransferEvents) = emptyList<String>()
+        override suspend fun commit(bundle: SnapshotBundle, overwriteClashes: Boolean, events: TransferEvents, before: SnapshotBundle?) = emptyList<String>()
+        override suspend fun phoneNow(): SnapshotBundle = error("unused")
+        override suspend fun writePack(out: OutputStream, info: dev.gdk.bumblebee.snapshot.PackInfo, events: TransferEvents) =
+            dev.gdk.bumblebee.transfer.PackWritten(0L, emptySet(), emptySet())
     }
 
     @Test

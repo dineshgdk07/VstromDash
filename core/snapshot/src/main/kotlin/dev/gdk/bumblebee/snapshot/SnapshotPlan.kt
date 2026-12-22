@@ -102,6 +102,54 @@ fun planApply(incoming: SnapshotBundle, here: SnapshotBundle, overwriteClashes: 
     return ApplyPlan(clashes, rides, fuels, documents, services, plans, rollups, calibration, prefs)
 }
 
+/**
+ * The plan for a weekly add-on brought in straight after its full pack, in one restore. Rows the
+ * full pack added in this same restore take the add-on's newer copy (a renamed ride, an edited
+ * fill, a paper's new expiry date); rows that were on the phone [before] the restore follow the
+ * rider's choice, as with any pack, and only those count as clashes.
+ */
+fun planChainApply(
+    incoming: SnapshotBundle,
+    here: SnapshotBundle,
+    before: SnapshotBundle,
+    overwriteClashes: Boolean,
+): ApplyPlan {
+    val plan = planApply(incoming, here, overwriteClashes)
+    val rideKeys = before.rides.mapTo(HashSet()) { rideKey(it.remoteId, it.startTs) }
+    val fuelKeys = before.fuel.mapTo(HashSet()) { fuelKey(it.remoteId, it.ts, it.odometerKm, it.type) }
+    val docKeys = before.documents.mapTo(HashSet()) { documentKey(it.kind, it.title, it.number) }
+    val serviceKeys = before.services.mapTo(HashSet()) { serviceKey(it.ts, it.item, it.odometerKm) }
+    val planKeys = before.plans.mapTo(HashSet()) { planKey(it.kind, it.title) }
+    val dates = before.rollups.mapTo(HashSet()) { it.date }
+    val calKeys = before.calibration.mapTo(HashSet()) { it.key }
+    fun List<ParentDecision>.fresh(keys: Set<String>) =
+        map { d -> if (d.action != RowAction.ADD && d.key !in keys) d.copy(action = RowAction.REPLACE) else d }
+    fun Map<String, RowAction>.fresh(keys: Set<String>) =
+        mapValues { (key, action) -> if (action != RowAction.ADD && key !in keys) RowAction.REPLACE else action }
+    val wasHere = mapOf(
+        SnapshotSections.RIDES to rideKeys,
+        SnapshotSections.FUEL to fuelKeys,
+        SnapshotSections.DOCUMENTS to docKeys,
+        SnapshotSections.SERVICE to serviceKeys,
+        SnapshotSections.PLANS to planKeys,
+        SnapshotSections.ROLLUPS to dates,
+        SnapshotSections.CALIBRATION to calKeys,
+    )
+    // Settings: if the phone had none of its own before, the add-on's are simply the newer ones.
+    val prefsWereHere = planApply(incoming, before, overwriteClashes = false).prefs != RowAction.ADD
+    return plan.copy(
+        clashes = plan.clashes.filter { c -> c.section == SnapshotSections.PREFS && prefsWereHere || wasHere[c.section]?.contains(c.label) == true },
+        rides = plan.rides.fresh(rideKeys),
+        fuels = plan.fuels.fresh(fuelKeys),
+        documents = plan.documents.fresh(docKeys),
+        services = plan.services.fresh(serviceKeys),
+        plans = plan.plans.fresh(planKeys),
+        rollups = plan.rollups.fresh(dates),
+        calibration = plan.calibration.fresh(calKeys),
+        prefs = if (prefsWereHere) plan.prefs else RowAction.REPLACE,
+    )
+}
+
 fun packIssues(bundle: SnapshotBundle, missingFiles: List<String>): List<PackIssue> {
     val open = bundle.rides.filter { it.rideState == "ACTIVE" || it.rideState == "PAUSED" }
         .map { PackIssue("Finish or discard the open ride before packing.", it.rideState) }

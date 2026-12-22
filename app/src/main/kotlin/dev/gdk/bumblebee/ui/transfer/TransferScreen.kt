@@ -15,6 +15,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -43,6 +46,7 @@ fun TransferScreen(
     onBack: () -> Unit,
     onSave: () -> Unit,
     onOpen: () -> Unit,
+    folder: FolderActions = FolderActions(),
 ) {
     val ui by model.ui.collectAsStateWithLifecycle()
     TransferBody(
@@ -54,8 +58,18 @@ fun TransferScreen(
         onKeep = model::chooseKeep,
         onToggleLog = model::toggleLog,
         onReset = model::reset,
+        folder = folder,
     )
 }
+
+/** What the weekly-backup card can do. */
+data class FolderActions(
+    val pick: () -> Unit = {},
+    val backupNow: () -> Unit = {},
+    val turnOff: () -> Unit = {},
+    val restore: () -> Unit = {},
+    val deleteOlder: () -> Unit = {},
+)
 
 @Composable
 private fun TransferBody(
@@ -67,6 +81,7 @@ private fun TransferBody(
     onKeep: () -> Unit,
     onToggleLog: () -> Unit,
     onReset: () -> Unit = {},
+    folder: FolderActions = FolderActions(),
 ) {
     val done = ui.rows.count { it.state == CheckState.DONE }
     val working = ui.phase == TransferPhase.WORKING
@@ -149,6 +164,7 @@ private fun TransferBody(
                 color = TextSecondary,
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
+            ui.auto?.let { WeeklyBackupCard(it, folder) }
         }
         if (ui.phase == TransferPhase.DONE || (ui.phase == TransferPhase.HELD && !ui.canOverwrite)) {
             ChunkyButton(text = "Back to Transfer", onClick = onReset, style = ChunkyStyle.Outline)
@@ -235,3 +251,51 @@ private fun sample(phase: TransferPhase, shout: String, canSave: Boolean) = Tran
     canKeep = false,
     overwriteLabel = "",
 )
+
+/**
+ * The weekly backup to a folder: a full pack the first time, then a small add-on each week while
+ * the phone charges, and a fresh full pack every three months.
+ */
+@Composable
+private fun WeeklyBackupCard(auto: AutoBackupUi, folder: FolderActions) {
+    var confirmDelete by remember { mutableStateOf(false) }
+    SectionCard {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Weekly backup to a folder", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+            Text(auto.line, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            if (auto.on) {
+                ChunkyButton(text = "Back up now", onClick = folder.backupNow, style = ChunkyStyle.Lime)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = folder.pick) { Text("Change folder") }
+                    TextButton(onClick = folder.turnOff) { Text("Turn off") }
+                }
+            } else {
+                ChunkyButton(text = "Choose a folder", onClick = folder.pick, style = ChunkyStyle.Lime)
+            }
+            ChunkyButton(text = "Restore from a backup folder", onClick = folder.restore, style = ChunkyStyle.Outline)
+            if (auto.olderFiles > 0) {
+                if (!confirmDelete) {
+                    TextButton(onClick = { confirmDelete = true }) {
+                        Text("Delete ${auto.olderFiles} older backup file${if (auto.olderFiles == 1) "" else "s"} (${mb(auto.olderBytes)})")
+                    }
+                } else {
+                    Text(
+                        "These are older full packs and add-ons that the newest backup already covers.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = {
+                            confirmDelete = false
+                            folder.deleteOlder()
+                        }) { Text("Delete them", color = Danger) }
+                        TextButton(onClick = { confirmDelete = false }) { Text("Keep them") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun mb(bytes: Long): String =
+    if (bytes < 1024 * 1024) "${bytes / 1024} KB" else String.format(java.util.Locale.ENGLISH, "%.1f MB", bytes / 1048576.0)

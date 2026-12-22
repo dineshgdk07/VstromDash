@@ -23,6 +23,7 @@ import dev.gdk.bumblebee.snapshot.SnapshotTelemetry
 import dev.gdk.bumblebee.snapshot.SnapshotTrack
 import dev.gdk.bumblebee.snapshot.SnapshotWidget
 import dev.gdk.bumblebee.snapshot.planApply
+import dev.gdk.bumblebee.snapshot.planChainApply
 import dev.gdk.bumblebee.snapshot.rideKey
 import dev.gdk.bumblebee.snapshot.telemetryRows
 import dev.gdk.bumblebee.snapshot.trackRows
@@ -82,12 +83,18 @@ class SnapshotArchive(
      * Brings [bundle] in, reporting each step to [onStep]. Returns the incoming ride ids mapped to
      * the ids they have here, for anything else keyed by ride (ride video photos).
      */
-    suspend fun apply(bundle: SnapshotBundle, overwriteClashes: Boolean, onStep: (String) -> Unit = {}): Map<Long, Long> {
+    suspend fun apply(
+        bundle: SnapshotBundle,
+        overwriteClashes: Boolean,
+        onStep: (String) -> Unit = {},
+        /** For a weekly add-on brought in right after its full pack: the phone before that pack. */
+        before: SnapshotBundle? = null,
+    ): Map<Long, Long> {
         if (!garageRoot.isDirectory) garageRoot.mkdirs()
         if (!garageRoot.isDirectory) throw IOException("garage root is not a directory")
         onStep("Comparing with what's on this phone")
         val here = capture(withRows = false).bundle
-        val plan = planApply(bundle, here, overwriteClashes)
+        val plan = if (before != null) planChainApply(bundle, here, before, overwriteClashes) else planApply(bundle, here, overwriteClashes)
         val session = File(garageRoot.parentFile, "snapshot-stage/${UUID.randomUUID()}")
         session.mkdirs()
         val created = mutableListOf<File>()
@@ -145,20 +152,35 @@ class SnapshotArchive(
         val ids = mutableMapOf<Long, Long>()
         val replaced = mutableMapOf<Long, Long>()
         val inserted = mutableSetOf<Long>()
+        val light = bundle.pack.lightRides
+        val byId = bundle.rides.associateBy { it.id }
+        val hereByKey = here.rides.associateBy { rideKey(it.remoteId, it.startTs) }
         for (decision in plan.rides) {
-            val incoming = bundle.rides.first { it.id == decision.sourceId }
-            val local = here.rides.firstOrNull { rideKey(it.remoteId, it.startTs) == decision.key }
+            val incoming = byId.getValue(decision.sourceId)
+            val local = hereByKey[decision.key]
             if (decision.action == RowAction.KEEP) {
                 if (local != null) ids[incoming.id] = local.id
                 continue
             }
+            // An add-on's older ride has no track in it: it can only update a ride already here.
+            val isLight = incoming.id in light
+            if (isLight && local == null) continue
             if (decision.action == RowAction.REPLACE && local != null) {
-                db.trackDao().deleteForRide(local.id)
-                db.telemetryDao().deleteForRide(local.id)
+                if (!isLight) {
+                    db.trackDao().deleteForRide(local.id)
+                    db.telemetryDao().deleteForRide(local.id)
+                    db.previewDao().delete(local.id)
+                }
                 db.segmentDao().deleteForRide(local.id)
                 db.rideDao().delete(local.id)
             }
             val newId = db.rideDao().insert(incoming.toEntity())
+            if (isLight && local != null) {
+                // The newer ride row (a rename, a merge) over the track already on this phone.
+                db.trackDao().moveToRide(local.id, newId)
+                db.telemetryDao().moveToRide(local.id, newId)
+                db.previewDao().moveToRide(local.id, newId)
+            }
             ids[incoming.id] = newId
             inserted += newId
             if (local != null) replaced[local.id] = newId
@@ -268,13 +290,15 @@ class SnapshotArchive(
         decisions = plan.documents,
         rows = bundle.documents,
         id = { it.id },
+        filePath = { it.filePath },
+        baseFiles = bundle.pack.baseFiles,
         folder = "documents",
         staged = staged,
         retire = retire,
         deleteLocal = { key ->
             db.documentDao().all().firstOrNull { documentKey(it) == key }?.let { local ->
-                local.filePath?.let { retire += File(it) }
                 db.documentDao().delete(local.id)
+                local.filePath
             }
         },
         insert = { row, path -> db.documentDao().insert(row.toEntity(path)) },
@@ -290,13 +314,15 @@ class SnapshotArchive(
         decisions = plan.services,
         rows = bundle.services,
         id = { it.id },
+        filePath = { it.filePath },
+        baseFiles = bundle.pack.baseFiles,
         folder = "service",
         staged = staged,
         retire = retire,
         deleteLocal = { key ->
             db.serviceDao().allNewestFirst().firstOrNull { serviceKey(it) == key }?.let { local ->
-                local.filePath?.let { retire += File(it) }
                 db.serviceDao().delete(local.id)
+                local.filePath
             }
         },
         insert = { row, path ->
@@ -309,17 +335,25 @@ class SnapshotArchive(
         decisions: List<ParentDecision>,
         rows: List<T>,
         id: (T) -> Long,
+        filePath: (T) -> String?,
+        baseFiles: Set<String>,
         folder: String,
         staged: List<StagedFile>,
         retire: MutableList<File>,
-        deleteLocal: suspend (String) -> Unit,
+        /** Deletes the row here with [key]; returns its scan's path, still on disk. */
+        deleteLocal: suspend (String) -> String?,
         insert: suspend (T, String?) -> Long,
     ) {
         for (decision in decisions) {
             if (decision.action == RowAction.KEEP) continue
             val row = rows.first { id(it) == decision.sourceId }
-            if (decision.action == RowAction.REPLACE) deleteLocal(decision.key)
-            val path = staged.firstOrNull { it.folder == folder && it.sourceId == decision.sourceId }?.finalPath
+            var path = staged.firstOrNull { it.folder == folder && it.sourceId == decision.sourceId }?.finalPath
+            if (decision.action == RowAction.REPLACE) {
+                val localPath = deleteLocal(decision.key)
+                // A weekly add-on carries no scan its full pack had: keep the one already here.
+                val scanInBase = path == null && filePath(row)?.removePrefix("files/")?.let { it in baseFiles } == true
+                if (scanInBase && localPath != null) path = localPath else localPath?.let { retire += File(it) }
+            }
             insert(row, path)
         }
     }

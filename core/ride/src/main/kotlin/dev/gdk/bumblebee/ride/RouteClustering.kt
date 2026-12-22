@@ -23,17 +23,28 @@ object RouteClustering {
         similarity: Double = SIMILARITY_THRESHOLD,
         minPoints: Int = MIN_POINTS,
     ): List<RouteCluster> {
+        val signatures = rideIds.associateWith { id ->
+            val pts = tracks[id].orEmpty()
+            if (pts.size < minPoints) emptySet() else signature(pts, gridDeg)
+        }
+        return clusterSignatures(rideIds, signatures, similarity)
+    }
+
+    /**
+     * The same grouping from signatures worked out earlier (saved with each ride's map preview),
+     * so route groups don't need the full tracks. An empty signature counts as untracked.
+     */
+    fun clusterSignatures(
+        rideIds: List<Long>,
+        signatures: Map<Long, Set<GridCell>>,
+        similarity: Double = SIMILARITY_THRESHOLD,
+    ): List<RouteCluster> {
         if (rideIds.isEmpty()) return emptyList()
         val reps = mutableListOf<MutableSet<GridCell>>()
         val members = mutableListOf<MutableList<Long>>()
         val untracked = mutableListOf<Long>()
         for (id in rideIds.sorted()) {
-            val pts = tracks[id].orEmpty()
-            if (pts.size < minPoints) {
-                untracked += id
-                continue
-            }
-            val sig = signature(pts, gridDeg)
+            val sig = signatures[id].orEmpty()
             if (sig.isEmpty()) {
                 untracked += id
                 continue

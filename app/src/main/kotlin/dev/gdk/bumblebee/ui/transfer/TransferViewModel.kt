@@ -30,6 +30,14 @@ class TransferViewModel(val repository: TransferGateway) : ViewModel() {
 
     private var lastBackup: CheckRow? = null
 
+    private var auto: AutoBackupUi? = null
+
+    /** What the weekly folder backup looks like now; the pack view shows it. */
+    fun onAutoLoaded(auto: AutoBackupUi?) {
+        this.auto = auto
+        _ui.update { if (it.phase == TransferPhase.PACK) it.copy(auto = auto) else it }
+    }
+
     /**
      * With [known], the pack view adds a "Last backup" row: [lastBackup] in words ("9 days ago"),
      * or null for never, marked as a warning when [stale].
@@ -70,6 +78,7 @@ class TransferViewModel(val repository: TransferGateway) : ViewModel() {
             canOverwrite = false,
             canKeep = false,
             overwriteLabel = "",
+            auto = auto,
         )
     }
 

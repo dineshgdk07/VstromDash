@@ -35,7 +35,8 @@ class RideSessionTest {
         assertEquals(720, ticks.size) // 120 telemetry + 600 gps
         val ride = session.run(ticks)
         assertEquals(120, db.telemetryDao().countForRide(ride.id))
-        assertEquals(600, db.trackDao().countForRide(ride.id))
+        // Every fix while moving; while stopped (warm-up, the signal, cool-down) one every 5 s.
+        assertEquals(517, db.trackDao().countForRide(ride.id))
         assertEquals(1, db.fuelDao().allChronological().size)
         assertTrue(ride.movingSec > ride.idleSec)
     }

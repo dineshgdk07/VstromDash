@@ -24,7 +24,17 @@ fun writeSnapshot(
 ) {
     val digest = MessageDigest.getInstance("SHA-256")
     val seen = mutableSetOf<String>()
-    val files = bundle.files.sortedBy { it.relativePath }
+    val info = bundle.pack
+    // An add-on leaves out what its full pack already holds: the heavy rows of its older rides,
+    // and the scans already packed.
+    val light = info.lightRides
+    @Suppress("NAME_SHADOWING")
+    val bundle = if (light.isEmpty()) bundle else bundle.copy(
+        telemetry = bundle.telemetry.filter { it.rideId !in light },
+        tracks = bundle.tracks.filter { it.rideId !in light },
+        heavy = bundle.heavy?.withoutRides(light),
+    )
+    val files = bundle.files.filter { it.relativePath !in info.baseFiles }.sortedBy { it.relativePath }
     var done = 0L
     val total = (SnapshotSections.ORDER.size + 2 + files.size).toLong()
     ZipOutputStream(out).use { zip ->
@@ -59,6 +69,8 @@ fun writeSnapshot(
             done++
         }
         progress.report("Finishing", done, total)
+        val packJson = info.toJson()
+        digest.update(info.digestText().toByteArray(Charsets.UTF_8))
         val sha = digest.digest().joinToString("") { "%02x".format(it) }
         counts[SnapshotSections.PREFS] = 1
         val manifest = JSONObject()
@@ -69,6 +81,7 @@ fun writeSnapshot(
             .put("buildType", buildType)
             .put("counts", JSONObject(counts))
             .put("sha256", sha)
+            .put("pack", packJson)
         zip.putNextEntry(ZipEntry("manifest.json"))
         zip.write(manifest.toString().toByteArray(Charsets.UTF_8))
         zip.closeEntry()
@@ -85,12 +98,15 @@ fun readSnapshot(
     input: InputStream,
     maxUncompressedBytes: Long = MAX_SNAPSHOT_BYTES,
     spoolDir: File? = null,
+    /** Cap on the tracks and bike data spooled to [spoolDir]; they never sit in memory. */
+    maxSpooledBytes: Long = MAX_SPOOLED_BYTES,
     progress: SnapshotProgress = SnapshotProgress.NONE,
 ): SnapshotRead {
     val entries = linkedMapOf<String, ByteArray>()
     val spooled = linkedMapOf<String, File>()
     val spooledSections = linkedMapOf<String, File>()
     var used = 0L
+    var spooledUsed = 0L
     try {
         ZipInputStream(input).use { zip ->
             var entry = zip.nextEntry
@@ -103,9 +119,17 @@ fun readSnapshot(
                 if (spoolDir != null && name in STREAMED_ENTRIES) {
                     spoolDir.mkdirs()
                     val file = File(spoolDir, "section-$name")
-                    val size = file.outputStream().use { copyAtMost(zip, it, maxUncompressedBytes - used) }
-                        ?: return SnapshotRead.Rejected("This snapshot is too large to import.", listOf(name))
-                    used += size
+                    // Years of 1 Hz tracks run to gigabytes as text; they go to disk, so only the
+                    // phone's free space limits them.
+                    val size = try {
+                        file.outputStream().use { copyAtMost(zip, it, maxSpooledBytes - spooledUsed) }
+                    } catch (error: java.io.IOException) {
+                        if (spoolDir.usableSpace < LOW_SPACE_BYTES) {
+                            return SnapshotRead.Rejected(NO_SPACE, listOf(error.message ?: name))
+                        }
+                        throw error
+                    } ?: return SnapshotRead.Rejected("This snapshot is too large to import.", listOf(name))
+                    spooledUsed += size
                     spooledSections[name] = file
                 } else if (spoolDir != null && name.startsWith("files/")) {
                     spoolDir.mkdirs()
@@ -153,8 +177,20 @@ fun readSnapshot(
         val inMemory = entries[name]
         if (inMemory != null) digest.update(inMemory) else digestFile(spooled.getValue(name))
     }
+    val manifestJson = try {
+        JSONObject(String(entries.getValue("manifest.json"), Charsets.UTF_8))
+    } catch (error: Exception) {
+        return SnapshotRead.Rejected("This file is not a Bumblebee snapshot.", listOf(error.message ?: "manifest"))
+    }
+    // Packs from format 2 on say whether they're full or an add-on, under the checksum too.
+    val packJson = manifestJson.optJSONObject("pack")
+    val pack = try {
+        packJson?.toPackInfo() ?: PackInfo()
+    } catch (error: Exception) {
+        return SnapshotRead.Rejected("This file is not a Bumblebee snapshot.", listOf(error.message ?: "pack"))
+    }
+    if (packJson != null) digest.update(pack.digestText().toByteArray(Charsets.UTF_8))
     val sha = digest.digest().joinToString("") { "%02x".format(it) }
-    val manifestJson = JSONObject(String(entries.getValue("manifest.json"), Charsets.UTF_8))
     val counts = manifestJson.getJSONObject("counts")
     val countMap = counts.keys().asSequence().associateWith { counts.getInt(it) }
     val manifest = SnapshotManifest(
@@ -165,6 +201,7 @@ fun readSnapshot(
         buildType = manifestJson.getString("buildType"),
         counts = countMap,
         sha256 = manifestJson.getString("sha256"),
+        pack = pack,
     )
     if (manifest.sha256 != sha) {
         return SnapshotRead.Rejected("The file is damaged. The checksum does not match.", emptyList())
@@ -180,12 +217,16 @@ fun readSnapshot(
         SnapshotVerdict.Ok -> Unit
     }
     val bundle = parseBundle(entries, spooledSections).let { b ->
-        b.copy(files = b.files + spooled.map { (name, file) -> SnapshotFile.lazy(name.removePrefix("files/")) { file.readBytes() } })
+        b.copy(
+            files = b.files + spooled.map { (name, file) -> SnapshotFile.lazy(name.removePrefix("files/")) { file.readBytes() } },
+            pack = pack,
+        )
     }
     val named = fileNames
     val wanted = (bundle.documents.mapNotNull { it.filePath } + bundle.services.mapNotNull { it.filePath })
         .filter { it.isNotBlank() }
-    val absent = wanted.filter { it !in named }
+    // An add-on's older papers keep their scans in the full pack.
+    val absent = wanted.filter { it !in named && it.removePrefix("files/") !in pack.baseFiles }
     if (absent.isNotEmpty()) {
         return SnapshotRead.Rejected("A paper is missing its scan.", absent)
     }
@@ -193,6 +234,38 @@ fun readSnapshot(
 }
 
 const val MAX_SNAPSHOT_BYTES = 512L * 1024 * 1024
+
+/** Spooled tracks and bike data: a sanity cap only; free space is the real limit. */
+const val MAX_SPOOLED_BYTES = 64L * 1024 * 1024 * 1024
+
+private const val LOW_SPACE_BYTES = 64L * 1024 * 1024
+
+const val NO_SPACE = "There isn't enough free space on this phone to bring this pack in. Free some space and try again."
+
+/** The pack's kind and links as one fixed line, so the checksum doesn't depend on JSON key order. */
+private fun PackInfo.digestText(): String =
+    "pack|$kind|${chainId.orEmpty()}|${baseExportedAt ?: ""}|${lightRides.sorted().joinToString(",")}|${baseFiles.sorted().joinToString(",")}"
+
+private fun PackInfo.toJson(): JSONObject = JSONObject()
+    .put("kind", kind)
+    .put("chainId", chainId ?: JSONObject.NULL)
+    .put("baseExportedAt", baseExportedAt ?: JSONObject.NULL)
+    .put("lightRides", JSONArray(lightRides.sorted()))
+    .put("baseFiles", JSONArray(baseFiles.sorted()))
+
+private fun JSONObject.toPackInfo(): PackInfo {
+    val kind = getString("kind")
+    require(kind == PackInfo.KIND_FULL || kind == PackInfo.KIND_ADDON) { "pack kind $kind" }
+    val light = optJSONArray("lightRides") ?: JSONArray()
+    val files = optJSONArray("baseFiles") ?: JSONArray()
+    return PackInfo(
+        kind = kind,
+        chainId = if (isNull("chainId")) null else getString("chainId"),
+        baseExportedAt = if (isNull("baseExportedAt")) null else getLong("baseExportedAt"),
+        lightRides = (0 until light.length()).mapTo(HashSet()) { light.getLong(it) },
+        baseFiles = (0 until files.length()).mapTo(HashSet()) { files.getString(it) },
+    )
+}
 
 /** Copies at most [max] bytes; returns how many, or null when there were more. */
 private fun copyAtMost(input: InputStream, out: OutputStream, max: Long): Long? {

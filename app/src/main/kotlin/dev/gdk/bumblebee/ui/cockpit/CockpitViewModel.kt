@@ -93,6 +93,9 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private val phoneGps = PhoneGps(application)
     private val refreshGate = Mutex()
     private var loadedTrackRideId: Long? = null
+
+    /** Every finished ride, read again only when the rides change, not on each 2 s refresh. */
+    @Volatile private var finishedCache: List<dev.gdk.bumblebee.data.local.RideEntity>? = null
     private var loadedTrack: List<Pair<Float, Float>> = emptyList()
 
     private val _ui = MutableStateFlow(
@@ -175,7 +178,10 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         viewModelScope.launch {
-            app.capture.observeFinishedRides().collect { refreshToday() }
+            app.capture.observeFinishedRides().collect {
+                finishedCache = null
+                refreshToday()
+            }
         }
     }
 
@@ -194,14 +200,14 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             val track = when {
                 last == null -> emptyList()
                 last.id == loadedTrackRideId -> loadedTrack
-                else -> downsample(app.capture.trackForRide(last.id)).also {
+                else -> downsample(app.capture.previewFor(last.id).points).also {
                     loadedTrackRideId = last.id
                     loadedTrack = it
                 }
             }
             val odo = _ui.value.odometerKm ?: app.capture.latestKnownOdometerKm()
             val due = app.prefs.remainingServiceKm(odo)
-            val finished = app.capture.finishedRides()
+            val finished = finishedCache ?: app.capture.finishedRides().also { finishedCache = it }
             val rides = finished.map { it.toRecord() }
             val eta = RideRhythm.serviceEta(due, RideRhythm.paceKmPerDay(rides))
             val zone = ZoneId.systemDefault()

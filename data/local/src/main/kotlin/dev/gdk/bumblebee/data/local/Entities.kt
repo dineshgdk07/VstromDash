@@ -34,6 +34,8 @@ data class RideEntity(
     val weatherTempC: Double? = null,
     val weatherCode: Int? = null,
     val climbM: Double? = null,
+    /** True once the track of this (old) ride has been thinned; see TrackThinning. */
+    val trackThinned: Boolean = false,
 )
 
 const val RIDE_ACTIVE = "ACTIVE"
@@ -92,7 +94,7 @@ data class MaintenancePlanEntity(
 )
 
 /** Raw a537 archive — every frame, verbatim (insights spec B1). */
-@Entity(tableName = "telemetry_samples", indices = [Index(value = ["rideId", "ts"]), Index("ts")])
+@Entity(tableName = "telemetry_samples", indices = [Index(value = ["rideId", "ts"])])
 data class TelemetrySampleEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val rideId: Long,
@@ -106,7 +108,7 @@ data class TelemetrySampleEntity(
 )
 
 /** 1 Hz GPS archive (insights spec B1). */
-@Entity(tableName = "track_points", indices = [Index(value = ["rideId", "ts"]), Index("ts")])
+@Entity(tableName = "track_points", indices = [Index(value = ["rideId", "ts"])])
 data class TrackPointEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val rideId: Long,
@@ -164,4 +166,21 @@ data class DailyRollupEntity(
 data class CalibrationEntity(
     @PrimaryKey val key: String,
     val value: String,
+)
+
+/**
+ * A ride's track cut down for small maps, with the map cells the full track crossed (see
+ * TrackPreviews in core/ride). Map screens read these instead of every 1 Hz fix. Kept in step
+ * with the ride's track: written when a ride finishes, merges, splits or is brought in, and
+ * built for older rides in the background.
+ */
+@Entity(tableName = "track_previews")
+class TrackPreviewEntity(
+    @PrimaryKey val rideId: Long,
+    val version: Int,
+    val sourcePoints: Int,
+    val points: ByteArray,
+    val cells: ByteArray,
+    val startLat: Double?,
+    val startLng: Double?,
 )

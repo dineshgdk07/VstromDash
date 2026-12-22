@@ -132,7 +132,7 @@ class JourneyViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private suspend fun routeOf(r: RideEntity, label: String, km: Double): RouteAgain? {
-        val track = TrackPlot.downsample(app.capture.trackForRide(r.id), 120)
+        val track = TrackPlot.downsample(app.capture.previewFor(r.id).points, 120)
         val url = JourneyInsights.routeUrl(track.map { it.lat to it.lng }) ?: return null
         return RouteAgain(r.id, label, km, r.startTs, url)
     }

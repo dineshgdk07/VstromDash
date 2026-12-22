@@ -132,6 +132,70 @@ class SnapshotZipTest {
         val read = readSnapshot(ByteArrayInputStream(out.toByteArray()))
         assertEquals("A paper is missing its scan.", (read as SnapshotRead.Rejected).message)
     }
+
+    @Test
+    fun `a weekly add-on leaves out what its full pack holds and says so`() {
+        val full = sample("scan".toByteArray()).copy(
+            rides = listOf(SnapshotRide(id = 7, startTs = 42L), SnapshotRide(id = 8, startTs = 99L)),
+            tracks = listOf(
+                SnapshotTrack(1, 7, 42L, 12.7, 77.8, null, null, null, null),
+                SnapshotTrack(2, 8, 99L, 12.8, 77.9, null, null, null, null),
+            ),
+            telemetry = listOf(SnapshotTelemetry(1, 7, 42L, 30, 1000, 0.0, 0.0, 6, null)),
+        )
+        val addOn = full.copy(
+            pack = PackInfo(PackInfo.KIND_ADDON, "chain-1", 5L, lightRides = setOf(7L), baseFiles = setOf("rc.pdf")),
+        )
+        val out = ByteArrayOutputStream()
+        writeSnapshot(out, addOn, "debug", 10L)
+        val ready = readSnapshot(ByteArrayInputStream(out.toByteArray())) as SnapshotRead.Ready
+        assertEquals(addOn.pack, ready.manifest.pack)
+        assertEquals(addOn.pack, ready.bundle.pack)
+        assertTrue(ready.bundle.pack.isAddOn)
+        // Every ride row is there; only ride 8's track and none of ride 7's bike data.
+        assertEquals(listOf(7L, 8L), ready.bundle.rides.map { it.id })
+        assertEquals(listOf(8L), ready.bundle.trackRows().use { it.asSequence().map { r -> r.rideId }.toList() })
+        assertTrue(ready.bundle.telemetryRows().use { !it.hasNext() })
+        // The paper is there without its scan, and that's not an error for an add-on.
+        assertEquals("files/rc.pdf", ready.bundle.documents.single().filePath)
+        assertTrue(ready.bundle.files.isEmpty())
+    }
+
+    @Test
+    fun `a full pack reads back as full`() {
+        val out = ByteArrayOutputStream()
+        writeSnapshot(out, sample("x".toByteArray()), "debug", 1L)
+        val ready = readSnapshot(ByteArrayInputStream(out.toByteArray())) as SnapshotRead.Ready
+        assertFalse(ready.bundle.pack.isAddOn)
+        assertEquals(SnapshotFormat.FORMAT, ready.manifest.format)
+    }
+
+    @Test
+    fun `changing which rides an add-on leans on fails the checksum`() {
+        val out = ByteArrayOutputStream()
+        writeSnapshot(out, sample("x".toByteArray()).copy(pack = PackInfo(PackInfo.KIND_ADDON, "c", 1L, setOf(7L))), "debug", 1L)
+        val entries = linkedMapOf<String, ByteArray>()
+        ZipInputStream(ByteArrayInputStream(out.toByteArray())).use { zip ->
+            var entry = zip.nextEntry
+            while (entry != null) {
+                entries[entry.name] = zip.readBytes()
+                entry = zip.nextEntry
+            }
+        }
+        val manifest = JSONObject(String(entries.getValue("manifest.json"), Charsets.UTF_8))
+        manifest.getJSONObject("pack").put("lightRides", JSONArray(listOf(7, 8)))
+        entries["manifest.json"] = manifest.toString().toByteArray(Charsets.UTF_8)
+        val tampered = ByteArrayOutputStream()
+        ZipOutputStream(tampered).use { zip ->
+            entries.forEach { (name, bytes) ->
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(bytes)
+                zip.closeEntry()
+            }
+        }
+        val read = readSnapshot(ByteArrayInputStream(tampered.toByteArray()))
+        assertEquals("The file is damaged. The checksum does not match.", (read as SnapshotRead.Rejected).message)
+    }
 }
 
 private fun sample(scan: ByteArray): SnapshotBundle {
@@ -222,6 +286,8 @@ private fun stripNewRideKeys(zipBytes: ByteArray): ByteArray {
     val sha = digest.digest().joinToString("") { "%02x".format(it) }
     val manifest = JSONObject(String(entries.getValue("manifest.json"), Charsets.UTF_8))
     manifest.put("schema", 8)
+    manifest.put("format", 1)
+    manifest.remove("pack")
     manifest.put("sha256", sha)
     entries["manifest.json"] = manifest.toString().toByteArray(Charsets.UTF_8)
     val out = ByteArrayOutputStream()

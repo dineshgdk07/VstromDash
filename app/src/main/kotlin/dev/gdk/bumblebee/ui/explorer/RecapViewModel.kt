@@ -101,7 +101,7 @@ class RecapViewModel(application: Application, private val period: RecapPeriod) 
             val fills = app.capture.fuelFills().filter { fill ->
                 period.contains(Instant.ofEpochMilli(fill.ts).atZone(zone).toLocalDate())
             }
-            buildRecap(period, rides, fills, zone) { id -> app.capture.trackForRide(id) }
+            buildRecap(period, rides, fills, zone) { ids -> app.capture.previewsFor(ids) }
         }
         _ui.value = RecapUi(period = period, pages = built.pages, card = built.card, loaded = true)
     }
@@ -114,7 +114,7 @@ internal suspend fun buildRecap(
     rides: List<RideEntity>,
     fills: List<FuelFill>,
     zone: ZoneId,
-    trackFor: suspend (Long) -> List<GpsFix>,
+    previewsFor: suspend (List<Long>) -> Map<Long, dev.gdk.bumblebee.ride.TrackPreview>,
 ): BuiltRecap {
     if (rides.isEmpty()) return BuiltRecap(emptyList(), null)
     val pages = mutableListOf<RecapPage>()
@@ -124,10 +124,9 @@ internal suspend fun buildRecap(
     pages += RecapPage.Rides(rides.size, moving)
 
     val longest = rides.maxBy { it.km() }
-    val simplified = rides.associate { ride ->
-        ride.id to TrackSimplify.douglasPeucker(trackFor(ride.id))
-    }
-    val longestTrack = TrackPlot.downsample(simplified[longest.id].orEmpty(), 80)
+    // Map previews, not full tracks: a year of rides would otherwise read every fix of the year.
+    val previews = previewsFor(rides.map { it.id })
+    val longestTrack = TrackPlot.downsample(previews[longest.id]?.points.orEmpty(), 80)
     val day = DateTimeFormatter.ofPattern("d MMM").withZone(zone)
     pages += RecapPage.Longest(
         label = day.format(Instant.ofEpochMilli(longest.startTs)),
@@ -148,7 +147,7 @@ internal suspend fun buildRecap(
         )
     }
 
-    val clusters = RouteClustering.cluster(rides.map { it.id }, simplified)
+    val clusters = RouteClustering.clusterSignatures(rides.map { it.id }, previews.mapValues { it.value.cells })
     val favourite = RouteLeaderboard.leaderboard(
         clusters,
         rides.map { RouteRide(it.id, it.startTs, it.endTs, it.km(), it.movingSec) },
