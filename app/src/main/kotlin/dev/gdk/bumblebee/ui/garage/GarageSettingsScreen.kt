@@ -30,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +52,8 @@ import dev.gdk.bumblebee.ui.components.ForgeTopBar
 import dev.gdk.bumblebee.ui.components.ListRow
 import dev.gdk.bumblebee.ui.components.ListRowChevron
 import dev.gdk.bumblebee.ui.components.PillChip
+import dev.gdk.bumblebee.ui.components.MotionLevel
+import dev.gdk.bumblebee.ui.components.MotionSettings
 import dev.gdk.bumblebee.ui.components.SectionCard
 import dev.gdk.bumblebee.ui.components.SectionLabel
 import dev.gdk.bumblebee.ui.theme.Danger
@@ -404,6 +407,21 @@ fun GarageSettingsScreen(
                 PermissionRow("Battery optimisation", batteryFree, last = true) {
                     context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
                 }
+            }
+        }
+        SectionCard(header = { SectionLabel(text = "Motion") }) {
+            Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val motion by remember { MotionSettings.flow(context) }.collectAsState()
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MotionLevel.entries.forEach { level ->
+                        PillChip(
+                            text = level.label,
+                            selected = motion == level,
+                            onClick = { MotionSettings.set(context, level) },
+                        )
+                    }
+                }
+                Text(motion.help, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
             }
         }
         SectionCard {

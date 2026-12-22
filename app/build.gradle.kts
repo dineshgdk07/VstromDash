@@ -124,6 +124,8 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.core.splashscreen)
+    // Installs the baseline profile (src/main/baseline-prof.txt) on sideloaded release APKs too.
+    implementation(libs.androidx.profileinstaller)
     implementation(libs.play.services.location)
     implementation(libs.maps.compose)
     debugImplementation(libs.androidx.compose.ui.tooling)

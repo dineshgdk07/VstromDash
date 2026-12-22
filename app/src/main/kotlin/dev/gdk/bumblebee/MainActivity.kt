@@ -6,9 +6,22 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.lifecycleScope
+import dev.gdk.bumblebee.dev.AdvancedPrefs
+import dev.gdk.bumblebee.dev.FrameCheck
+import dev.gdk.bumblebee.dev.FrameCheckBadge
 import dev.gdk.bumblebee.garage.GarageReminders
+import dev.gdk.bumblebee.ui.components.ProvideMotion
 import dev.gdk.bumblebee.ui.nav.BumblebeeApp
 import dev.gdk.bumblebee.ui.theme.BumblebeeTheme
 import kotlinx.coroutines.launch
@@ -20,9 +33,23 @@ class MainActivity : ComponentActivity() {
         GarageReminders.scheduleDaily(this)
         openRequests.value = intent?.getStringExtra(EXTRA_OPEN)
         enableEdgeToEdge()
+        FrameCheck.enabled.value = AdvancedPrefs(this).frameCheck
         setContent {
             BumblebeeTheme {
-                BumblebeeApp()
+                ProvideMotion {
+                    val frameCheck by FrameCheck.enabled.collectAsState()
+                    Box(Modifier.fillMaxSize()) {
+                        BumblebeeApp()
+                        if (frameCheck) {
+                            FrameCheckBadge(
+                                Modifier
+                                    .align(Alignment.TopEnd)
+                                    .statusBarsPadding()
+                                    .padding(top = 4.dp, end = 8.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -36,7 +63,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (FrameCheck.enabled.value) FrameCheck.start(this)
         lifecycleScope.launch { GarageReminders.refresh(application as DashApp) }
+    }
+
+    override fun onPause() {
+        FrameCheck.stop()
+        super.onPause()
     }
 
     companion object {
