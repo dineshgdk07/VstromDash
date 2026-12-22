@@ -43,6 +43,22 @@ class TransferViewModelTest {
     }
 
     @Test
+    fun `pack says when the last backup was and warns when it is old`() {
+        val model = TransferViewModel(fake)
+        model.onPackLoaded(preview(issues = emptyList()), lastBackup = null, stale = true, known = true)
+        val row = model.ui.value.rows.last()
+        assertEquals("Last backup", row.title)
+        assertEquals("never on this phone", row.detail)
+        assertEquals(CheckState.WARNING, row.state)
+
+        model.onBackupSaved()
+        model.reset()
+        val after = model.ui.value.rows.last()
+        assertEquals("today", after.detail)
+        assertEquals(CheckState.DONE, after.state)
+    }
+
+    @Test
     fun `a note about what's left out doesn't stop the pack`() {
         val model = TransferViewModel(fake)
         model.onPackLoaded(preview(issues = listOf(PackIssue("The ride being recorded now isn't included.", "ACTIVE"))))

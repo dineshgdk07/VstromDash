@@ -91,6 +91,49 @@ class TankToTankTest {
     }
 
     @Test
+    fun `a fill with no litres inside a tank leaves that tank unmeasured`() {
+        val spans = FuelEconomics.tankSpans(
+            listOf(
+                fill(1, 1000, 10.0),
+                fill(2, 1150, null, full = false),
+                fill(3, 1400, 8.0),
+                fill(4, 1800, 12.0),
+            ),
+        )
+        // 1000 → 1400 would read 50 km/L if the missing fill counted as zero litres.
+        assertEquals(listOf(4L), spans.map { it.closingFillId })
+        assertEquals(400.0 / 12.0, spans[0].kmPerL, 0.001)
+    }
+
+    @Test
+    fun `fills logged at the same moment fall back to odometer order`() {
+        val spans = FuelEconomics.tankSpans(
+            listOf(
+                FuelFill(id = 2, ts = 5_000, odometerKm = 1400, litres = 12.0),
+                FuelFill(id = 1, ts = 5_000, odometerKm = 1000, litres = 10.0),
+            ),
+        )
+        assertEquals(1, spans.size)
+        assertEquals(2L, spans[0].closingFillId)
+        assertEquals(400.0 / 12.0, spans[0].kmPerL, 0.001)
+    }
+
+    @Test
+    fun `cost per km counts a partial top-up with its tank`() {
+        val stats = FuelEconomics.costStats(
+            listOf(
+                fill(1, 1000, 10.0, rupees = 1_000.0),
+                fill(2, 1300, 1.0, full = false, rupees = 100.0),
+                fill(3, 1400, 7.0, rupees = 700.0),
+            ),
+        )!!
+        // ₹800 bought the fuel for 400 km.
+        assertEquals(2.0, stats.rollingRupeesPerKm, 0.001)
+        assertEquals(1, stats.pricedIntervals)
+        assertEquals(1, stats.totalIntervals)
+    }
+
+    @Test
     fun `odometer jump past a tank of range hints at a missed fill`() {
         assertTrue(FuelEconomics.missedFill(prevOdoKm = 1000, nextOdoKm = 1600, tankRangeKm = 400.0))
         assertTrue(!FuelEconomics.missedFill(1000, 1300, 400.0))

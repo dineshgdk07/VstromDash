@@ -146,4 +146,30 @@ class MonthRecordsTest {
         val lines = RideInsights.debrief(ride, allTimeMaxKmh = 112, monthLongestKm = month)
         assertTrue(lines.any { it.title == "Longest this month" })
     }
+
+    @Test
+    fun `month record rides use the same month rule for both records`() {
+        assertEquals(1L, MonthRecords.longestRide(rides, ts("2026-11-25"), zone)?.id)
+        assertEquals(2L, MonthRecords.fastestRide(rides, ts("2026-11-25"), zone)?.id)
+        assertEquals(5L, MonthRecords.longestRide(rides, ts("2026-12-25"), zone)?.id)
+        assertEquals(5L, MonthRecords.fastestRide(rides, ts("2026-12-25"), zone)?.id)
+        assertEquals(null, MonthRecords.fastestRide(rides, ts("2026-10-10"), zone))
+    }
+
+    @Test
+    fun `a tie goes to the earlier ride`() {
+        val tied = listOf(
+            ride(10, "2026-09-20", 40.0, top = 90),
+            ride(11, "2026-09-05", 40.0, top = 90),
+        )
+        assertEquals(11L, MonthRecords.fastestRide(tied, ts("2026-09-01"), zone)?.id)
+        assertEquals(11L, MonthRecords.longestRide(tied, ts("2026-09-01"), zone)?.id)
+    }
+
+    @Test
+    fun `rides with no distance or speed are not records`() {
+        val empty = listOf(ride(20, "2026-08-02", 0.0, top = 0))
+        assertEquals(null, MonthRecords.longestRide(empty, ts("2026-08-01"), zone))
+        assertEquals(null, MonthRecords.fastestRide(empty, ts("2026-08-01"), zone))
+    }
 }

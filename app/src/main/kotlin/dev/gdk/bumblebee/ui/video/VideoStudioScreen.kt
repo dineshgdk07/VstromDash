@@ -119,7 +119,8 @@ fun VideoStudioScreen(rideId: Long, onDismiss: () -> Unit) {
                     savedTo = ui.savedTo,
                     message = ui.message,
                     onSave = { vm.save(e) },
-                    onShare = {
+                    onShare = share@{
+                        if (!e.file.exists()) return@share vm.fileGone()
                         val send = Intent(Intent.ACTION_SEND).setType("video/mp4")
                             .putExtra(Intent.EXTRA_STREAM, e.shareUri)
                             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

@@ -3,10 +3,13 @@ package dev.gdk.bumblebee.ui.ride
 import dev.gdk.bumblebee.data.local.distanceKm
 import dev.gdk.bumblebee.data.local.RideCaptureRepository
 import dev.gdk.bumblebee.data.local.RideEntity
+import dev.gdk.bumblebee.data.local.toRecord
 import dev.gdk.bumblebee.ride.FuelFill
 import dev.gdk.bumblebee.ride.GpsFix
 import dev.gdk.bumblebee.ride.RideAnalytics
 import dev.gdk.bumblebee.ride.RideCost
+import dev.gdk.bumblebee.ride.RideRecords
+import dev.gdk.bumblebee.ride.RideStanding
 import dev.gdk.bumblebee.ride.RideEventKind
 import dev.gdk.bumblebee.ride.RideScore
 import dev.gdk.bumblebee.ride.RideSummary
@@ -15,7 +18,13 @@ import java.time.Instant
 import java.time.ZoneId
 
 /** The ride detail's score, comparison and cost, shared by the Ride and Explorer tabs. */
-internal data class DetailExtras(val score: RideScore?, val usual: List<String>, val cost: RideCost?)
+internal data class DetailExtras(
+    val score: RideScore?,
+    val usual: List<String>,
+    val cost: RideCost?,
+    /** Where the ride stands; the one source for every record badge on the detail. */
+    val standing: RideStanding,
+)
 
 /**
  * [rides] are the rider's finished rides to compare against. [routes] maps ride id to route
@@ -44,9 +53,11 @@ internal suspend fun detailExtras(
     val others = rides.filter { !it.isDemo && it.mergedIntoId == null }
     val cluster = if (entity.isDemo) null else routes[entity.id]
     val mates = if (cluster == null) emptyList() else others.filter { routes[it.id] == cluster }
-    val usual = if (entity.isDemo) emptyList() else RideAnalytics.usual(entity.summary(), others.map { it.summary() }, mates.map { it.summary() })
+    // Demo rides hold no records; real rides are judged against the same set every card uses.
+    val standing = if (entity.isDemo) RideStanding.NONE else RideRecords.standing(entity.toRecord(), others.map { it.toRecord() }, zone)
+    val usual = if (entity.isDemo) emptyList() else RideAnalytics.usual(entity.summary(), others.map { it.summary() }, mates.map { it.summary() }, standing)
     val cost = RideAnalytics.cost(entity.distanceKm(), litres, recentPumpPrice(capture.fuelFills()), rupeesPerKm)
-    return DetailExtras(score, usual, cost)
+    return DetailExtras(score, usual, cost, standing)
 }
 
 /** Pump price over the last three priced fills. */

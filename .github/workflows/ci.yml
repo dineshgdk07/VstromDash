@@ -18,7 +18,25 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
+      - name: Fixed debug key (optional)
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.BUMBLEBEE_DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/debug.keystore"
+            echo "BUMBLEBEE_DEBUG_STORE_FILE=$RUNNER_TEMP/debug.keystore" >> "$GITHUB_ENV"
+          else
+            echo "::notice::No BUMBLEBEE_DEBUG_KEYSTORE_BASE64 secret, so this test APK has a one-off signature and won't install over an earlier test build (see docs/RELEASING.md)."
+          fi
       - name: Unit tests
         run: ./gradlew test
       - name: Debug build
-        run: ./gradlew :app:assembleDebug
+        # A rising version code, above a local build's, so each test build installs as an update.
+        run: ./gradlew :app:assembleDebug -PversionCode=$((1000 + GITHUB_RUN_NUMBER))
+      - name: Keep the test APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: bumblebee-debug-${{ github.run_number }}
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14

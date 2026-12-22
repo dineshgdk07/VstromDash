@@ -72,6 +72,7 @@ import dev.gdk.bumblebee.ui.components.ChunkyButton
 import dev.gdk.bumblebee.ui.components.ChunkyDialog
 import dev.gdk.bumblebee.ui.components.ChunkyDialogConfirmStyle
 import dev.gdk.bumblebee.ui.components.ChunkyStyle
+import dev.gdk.bumblebee.ui.components.DateField
 import dev.gdk.bumblebee.ui.components.EmptyState
 import dev.gdk.bumblebee.ui.components.ForgeSheet
 import dev.gdk.bumblebee.ui.components.ForgeTopBar
@@ -82,6 +83,7 @@ import dev.gdk.bumblebee.ui.components.SectionLabel
 import dev.gdk.bumblebee.ui.components.StatTone
 import dev.gdk.bumblebee.ui.components.StatTriple
 import dev.gdk.bumblebee.ui.components.StatTripleColumn
+import dev.gdk.bumblebee.ui.components.TimeField
 import dev.gdk.bumblebee.ui.sharecard.FuelReceipt
 import dev.gdk.bumblebee.ui.sharecard.FuelReceiptPainter
 import dev.gdk.bumblebee.ui.theme.BlockLavender
@@ -105,6 +107,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -129,6 +132,7 @@ fun FuelLogScreen(
             onCloseForm = model::closeForm,
             onOdo = model::setOdo,
             onDate = model::setDate,
+            onTime = model::setTime,
             onBarsAfter = model::setBarsAfter,
             onLitres = model::setLitres,
             onRupees = model::setRupees,
@@ -151,7 +155,8 @@ private class FuelActions(
     val onLog: () -> Unit = {},
     val onCloseForm: () -> Unit = {},
     val onOdo: (String) -> Unit = {},
-    val onDate: (String) -> Unit = {},
+    val onDate: (LocalDate) -> Unit = {},
+    val onTime: (LocalTime) -> Unit = {},
     val onBarsAfter: (String) -> Unit = {},
     val onLitres: (String) -> Unit = {},
     val onRupees: (String) -> Unit = {},
@@ -598,7 +603,11 @@ private fun History(
         byDay.forEach { (date, entries) ->
             Text(dayHeader.format(date).uppercase(), style = MaterialTheme.typography.labelMedium, color = TextSecondary)
             entries.forEach { entry ->
-                val time = timeOfDay.format(Instant.ofEpochMilli(entry.ts).atZone(zone))
+                val time = if (entry.timeSet) {
+                    timeOfDay.format(Instant.ofEpochMilli(entry.ts).atZone(zone))
+                } else {
+                    TIME_NOT_SET.replaceFirstChar { it.uppercase() }
+                }
                 if (entry.isFill) {
                     FillRow(entry, time, onEdit = { onEdit(entry) }, onDelete = { onDelete(entry) }, onReceipt = { onReceipt(entry) })
                 } else {
@@ -962,7 +971,7 @@ private fun FillSheet(state: FuelLogUiState, actions: FuelActions) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
                 if (editing) {
-                    "Change odo, date, bars, litres, rupees, or the comment."
+                    "Change odo, date and time, bars, litres, rupees, or the comment."
                 } else {
                     "Litres, rupees and a comment are optional. If the cluster already saw bars go up at this odo, this merges into that fill."
                 },
@@ -984,9 +993,10 @@ private fun FillSheet(state: FuelLogUiState, actions: FuelActions) {
             if (litres != null && rupees != null && litres > 0 && rupees > 0) {
                 Text("₹%.1f a litre".format(rupees / litres), style = MaterialTheme.typography.labelMedium, color = Lime)
             }
+            FuelField(state.odo, actions.onOdo, "Odo km", state.odometerKm?.toString() ?: "", KeyboardType.Number)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                FuelField(state.odo, actions.onOdo, "Odo km", state.odometerKm?.toString() ?: "", KeyboardType.Number, modifier = Modifier.weight(1f))
-                FuelField(state.date, actions.onDate, "Date", "yyyy-MM-dd", KeyboardType.Text, modifier = Modifier.weight(1f))
+                DateField("Date", state.date, actions.onDate, modifier = Modifier.weight(1f))
+                TimeField(if (state.timeUnset) "Time (not set)" else "Time", state.time, actions.onTime, modifier = Modifier.weight(1f))
             }
             FuelField(
                 value = state.note,
@@ -1049,7 +1059,7 @@ private suspend fun shareReceipt(context: Context, entry: FuelLogEntry) {
     val receipt = FuelReceipt(
         id = entry.id,
         date = receiptDate.format(at).uppercase(java.util.Locale.ENGLISH),
-        time = receiptTime.format(at),
+        time = if (entry.timeSet) receiptTime.format(at) else "",
         station = FuelTrends.station(entry.note),
         odoKm = entry.odometerKm,
         litres = entry.litres?.takeIf { it > 0 },

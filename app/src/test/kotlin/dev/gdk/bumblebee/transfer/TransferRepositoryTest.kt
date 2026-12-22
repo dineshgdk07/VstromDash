@@ -49,8 +49,10 @@ class TransferRepositoryTest {
     @Test
     fun `an open ride is left out of the pack, which still saves`() = runTest {
         val repo = repo()
-        repo.db.rideDao().insert(RideEntity(startTs = 1L, endTs = 2L, gpsDistanceM = 1000.0))
-        repo.db.rideDao().insert(RideEntity(startTs = 5L, rideState = RIDE_ACTIVE))
+        val done = repo.db.rideDao().insert(RideEntity(startTs = 1L, endTs = 2L, gpsDistanceM = 1000.0))
+        val open = repo.db.rideDao().insert(RideEntity(startTs = 5L, rideState = RIDE_ACTIVE))
+        repo.db.trackDao().insert(point(done, 1.0))
+        repo.db.trackDao().insert(point(open, 9.0))
         val preview = repo.repository.preview()
         assertTrue(preview.issues.single().message.startsWith("The ride being recorded now isn't included"))
         val out = ByteArrayOutputStream()
@@ -61,6 +63,8 @@ class TransferRepositoryTest {
         assertTrue(steps.any { it.startsWith("Packing rides") })
         val read = dev.gdk.bumblebee.snapshot.readSnapshot(ByteArrayInputStream(out.toByteArray())) as dev.gdk.bumblebee.snapshot.SnapshotRead.Ready
         assertEquals(listOf(1L), read.bundle.rides.map { it.startTs })
+        // Track points come from the database row by row, without the open ride's.
+        assertEquals(listOf(1.0), read.bundle.tracks.map { it.lat })
         repo.db.close()
     }
 
@@ -77,6 +81,8 @@ class TransferRepositoryTest {
             tracks = listOf(pointSnapshot(50, 2.0)),
             prefs = here.repository.preview().bundle.prefs.copy(bikeMac = "AA:BB"),
             files = emptyList<SnapshotFile>(),
+            // Only the listed track: this phone's own rows aren't part of the made-up pack.
+            heavy = null,
         )
         val zip = ByteArrayOutputStream().also { writeSnapshot(it, incoming, "debug", 1L) }.toByteArray()
         val inspected = here.repository.inspect(ByteArrayInputStream(zip))

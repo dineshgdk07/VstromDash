@@ -15,6 +15,30 @@ object TrackPlot {
         return List(maxPoints) { i -> items[(i * step).toInt().coerceIn(0, items.lastIndex)] }
     }
 
+    /**
+     * Several tracks in one shared unit square, so they keep their places relative to each
+     * other (a month map, the all-time territory). Tracks with fewer than two fixes are dropped.
+     */
+    fun normalizeAll(tracks: List<List<GpsFix>>): List<List<PlotPoint>> {
+        val usable = tracks.filter { it.size >= 2 }
+        if (usable.isEmpty()) return emptyList()
+        val flat = normalize(usable.flatten())
+        val out = ArrayList<List<PlotPoint>>(usable.size)
+        var from = 0
+        usable.forEach { track ->
+            out += flat.subList(from, from + track.size).toList()
+            from += track.size
+        }
+        return out
+    }
+
+    /**
+     * Tracks ready for a shared picture: each loses its first and last [SharePrivacy.ZONE_M]
+     * so no start or end (usually home) is on it, then all share one frame.
+     */
+    fun forShare(tracks: List<List<GpsFix>>): List<List<PlotPoint>> =
+        normalizeAll(tracks.map { GpxExport.withoutEnds(it) })
+
     fun normalize(points: List<GpsFix>): List<PlotPoint> {
         if (points.isEmpty()) return emptyList()
         val lats = points.map { it.lat }

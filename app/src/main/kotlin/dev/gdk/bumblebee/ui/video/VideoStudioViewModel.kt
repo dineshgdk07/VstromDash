@@ -301,6 +301,10 @@ class VideoStudioViewModel(app: Application, private val rideId: Long) : Android
     }
 
     fun save(done: VideoExportState.Done) {
+        if (!done.file.exists()) {
+            fileGone()
+            return
+        }
         viewModelScope.launch {
             val name = "Bumblebee-ride-$rideId-${done.shape.name.lowercase()}-${System.currentTimeMillis() / 1000}.mp4"
             val result = withContext(Dispatchers.IO) { runCatching { RideVideoExporter(getApplication()).saveToGallery(done.file, name) } }
@@ -318,6 +322,11 @@ class VideoStudioViewModel(app: Application, private val rideId: Long) : Android
     }
 
     fun clearMessage() = _ui.update { it.copy(message = null) }
+
+    /** The rendered file lives in the app's cache, which Advanced (or Android) can clear. */
+    fun fileGone() = _ui.update {
+        it.copy(message = "This video was cleared from the phone's cache. Tap Change the style to render it again.")
+    }
 
     class Factory(private val app: Application, private val rideId: Long) : ViewModelProvider.Factory {
         override fun <T : ViewModel> create(modelClass: Class<T>): T {

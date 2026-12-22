@@ -256,6 +256,7 @@ class RideCaptureRepository(private val db: BumblebeeDb) {
                     source = FuelEventSource.RIDER.name,
                     isFullTank = isFullTank,
                     pricePerLitre = pricePerLitre(cost, litres),
+                    timeSet = true,
                 ),
             )
         } else {
@@ -289,6 +290,8 @@ class RideCaptureRepository(private val db: BumblebeeDb) {
         ts: Long,
         isFullTank: Boolean = true,
         outlierConfirmed: Boolean = false,
+        /** False keeps an old fill's "time not set" when the rider edits it but leaves the time alone. */
+        timeSet: Boolean = true,
     ) = serial {
         val existing = db.fuelDao().byId(id) ?: return@serial
         db.fuelDao().update(
@@ -302,6 +305,7 @@ class RideCaptureRepository(private val db: BumblebeeDb) {
                 isFullTank = isFullTank,
                 outlierConfirmed = outlierConfirmed,
                 pricePerLitre = pricePerLitre(cost, litres),
+                timeSet = timeSet,
                 source = if (existing.type == FuelEventType.REFUEL.name) {
                     FuelEventSource.RIDER.name
                 } else {
@@ -514,7 +518,7 @@ class RideCaptureRepository(private val db: BumblebeeDb) {
         val rides = db.rideDao().allNewestFirst()
             .filter { it.endTs != null && !it.isDemo }
             .map {
-                JourneyRide(it.id, it.startTs, it.endTs!!, it.odoStartKm, it.odoEndKm, it.mergedIntoId)
+                JourneyRide(it.id, it.startTs, it.endTs!!, it.odoStartKm, it.odoEndKm, it.mergedIntoId, km = it.distanceKm())
             }
         return JourneyDetector.detect(rides)
     }
@@ -1215,15 +1219,24 @@ class RideCaptureRepository(private val db: BumblebeeDb) {
     }
 }
 
-private fun FuelEventEntity.toFill() = FuelFill(
+/**
+ * A refuel as the economics see it. A fill the cluster spotted but the rider
+ * never claimed only counts as a full tank when the gauge came back to full;
+ * a gauge that crept up a bar or two may be a partial fill or a bike parked
+ * on a slope, so it must not start or end a measured tank.
+ */
+fun FuelEventEntity.toFill() = FuelFill(
     id = id,
     ts = ts,
     odometerKm = odometerKm,
     litres = litres,
     rupees = cost,
-    isFullTank = isFullTank,
+    isFullTank = isFullTank && (source == FuelEventSource.RIDER.name || barsAfter >= FULL_GAUGE_BARS),
     outlierConfirmed = outlierConfirmed,
 )
+
+/** The cluster's fuel gauge reads 1 to 6 bars. */
+const val FULL_GAUGE_BARS = 6
 
 fun RideEntity.toRecord(): RideRecord =
     RideRecord(id = id, startTs = startTs, endTs = endTs, km = distanceKm(), movingSec = movingSec, maxSpeedKmh = maxSpeedKmh)
