@@ -1215,15 +1215,24 @@ class RideCaptureRepository(private val db: BumblebeeDb) {
     }
 }
 
-private fun FuelEventEntity.toFill() = FuelFill(
+/**
+ * A refuel as the economics see it. A fill the cluster spotted but the rider
+ * never claimed only counts as a full tank when the gauge came back to full;
+ * a gauge that crept up a bar or two may be a partial fill or a bike parked
+ * on a slope, so it must not start or end a measured tank.
+ */
+fun FuelEventEntity.toFill() = FuelFill(
     id = id,
     ts = ts,
     odometerKm = odometerKm,
     litres = litres,
     rupees = cost,
-    isFullTank = isFullTank,
+    isFullTank = isFullTank && (source == FuelEventSource.RIDER.name || barsAfter >= FULL_GAUGE_BARS),
     outlierConfirmed = outlierConfirmed,
 )
+
+/** The cluster's fuel gauge reads 1 to 6 bars. */
+const val FULL_GAUGE_BARS = 6
 
 fun RideEntity.toRecord(): RideRecord =
     RideRecord(id = id, startTs = startTs, endTs = endTs, km = distanceKm(), movingSec = movingSec, maxSpeedKmh = maxSpeedKmh)

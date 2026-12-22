@@ -35,10 +35,12 @@ class FuelMonthTest {
         kmSincePrevFill = km,
         tankKmPerL = if (km != null && litres != null) km / litres else null,
         rupeesPerLitre = if (rupees != null && litres != null) rupees / litres else null,
-        rupeesPerKm = null,
+        rupeesPerKm = if (rupees != null && km != null) rupees / km else null,
         riderOwned = true,
         kmSincePrevEvent = null,
         story = "",
+        tankKm = if (km != null && litres != null) km.toDouble() else null,
+        tankLitres = if (km != null) litres else null,
     )
 
     private fun drop(id: Long, ts: Long) = fill(id, ts).copy(type = "DROP", isFill = false, barsBefore = 5, barsAfter = 4)
@@ -75,6 +77,20 @@ class FuelMonthTest {
         assertEquals(1_850.0 / 540.0, m.rupeesPerKm!!, 1e-9)
         assertEquals(30.0, m.bestKmPerL!!, 1e-9)
         assertEquals("20 Oct", m.bestLabel)
+    }
+
+    @Test fun `an unconfirmed odd tank stays out of the month's economy`() {
+        val odd = fill(7, at(27), litres = 2.0, rupees = 210.0, km = 300).copy(tankOutlier = true)
+        val m = FuelMonth.insights(log + odd, october, zone)
+        assertEquals(30.0, m.kmPerL!!, 1e-9)
+        assertEquals(1_850.0 / 540.0, m.rupeesPerKm!!, 1e-9)
+        assertEquals(30.0, m.bestKmPerL!!, 1e-9)
+    }
+
+    @Test fun `a partial top-up gives no economy of its own`() {
+        val partial = fill(8, at(26), litres = 3.0, rupees = 300.0).copy(kmSincePrevFill = 60, isFullTank = false)
+        val m = FuelMonth.insights(log + partial, october, zone)
+        assertEquals(30.0, m.kmPerL!!, 1e-9)
     }
 
     @Test fun `spend and price compare with what came before`() {

@@ -60,11 +60,15 @@ object FuelMonth {
         val bothPrice = fills.filter { (it.litres ?: 0.0) > 0 && (it.rupees ?: 0.0) > 0 }
         val rupeesPerLitre = bothPrice.takeIf { it.isNotEmpty() }?.let { f -> f.sumOf { it.rupees!! } / f.sumOf { it.litres!! } }
         val km = fills.mapNotNull { it.kmSincePrevFill }.takeIf { it.isNotEmpty() }?.sum()
-        val economy = fills.filter { it.kmSincePrevFill != null && (it.litres ?: 0.0) > 0 }
-        val kmPerL = economy.takeIf { it.isNotEmpty() }?.let { f -> f.sumOf { it.kmSincePrevFill!!.toDouble() } / f.sumOf { it.litres!! } }
-        val costed = fills.filter { (it.kmSincePrevFill ?: 0) > 0 && (it.rupees ?: 0.0) > 0 }
-        val rupeesPerKm = costed.takeIf { it.isNotEmpty() }?.let { f -> f.sumOf { it.rupees!! } / f.sumOf { it.kmSincePrevFill!!.toDouble() } }
-        val best = fills.filter { it.tankKmPerL != null }.maxByOrNull { it.tankKmPerL!! }
+        // Economy and cost come from the full-to-full tanks that closed this month,
+        // the same tanks Tank history shows, so partial top-ups are counted with
+        // the tank they belong to and unconfirmed outliers are left out. A tank
+        // always covers more than 0 km, so ₹/km can't divide by zero.
+        val tanks = fills.filter { it.tankKm != null && (it.tankLitres ?: 0.0) > 0 && !it.tankOutlier }
+        val kmPerL = tanks.takeIf { it.isNotEmpty() }?.let { t -> t.sumOf { it.tankKm!! } / t.sumOf { it.tankLitres!! } }
+        val costed = tanks.filter { it.rupeesPerKm != null }
+        val rupeesPerKm = costed.takeIf { it.isNotEmpty() }?.let { t -> t.sumOf { it.rupeesPerKm!! * it.tankKm!! } / t.sumOf { it.tankKm!! } }
+        val best = tanks.filter { it.tankKmPerL != null }.maxByOrNull { it.tankKmPerL!! }
         return FuelMonthInsights(
             fills = fills.size,
             drops = inMonth.size - fills.size,
