@@ -1,5 +1,6 @@
 package dev.gdk.bumblebee.ui.fuel
 
+import dev.gdk.bumblebee.ui.components.StatusHaptics
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -41,7 +42,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Switch
+import dev.gdk.bumblebee.ui.components.ForgeSwitch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -83,6 +84,9 @@ import dev.gdk.bumblebee.ui.components.StatTone
 import dev.gdk.bumblebee.ui.components.StatTriple
 import dev.gdk.bumblebee.ui.components.StatTripleColumn
 import dev.gdk.bumblebee.ui.components.TimeField
+import dev.gdk.bumblebee.ui.components.growUp
+import dev.gdk.bumblebee.ui.components.rememberReveal
+import dev.gdk.bumblebee.ui.components.sweepIn
 import dev.gdk.bumblebee.ui.sharecard.FuelReceipt
 import dev.gdk.bumblebee.ui.sharecard.FuelReceiptPainter
 import dev.gdk.bumblebee.ui.theme.BlockLavender
@@ -120,6 +124,8 @@ fun FuelLogScreen(
     model: FuelLogViewModel = viewModel(),
 ) {
     val state by model.ui.collectAsStateWithLifecycle()
+    StatusHaptics(state.status)
+    StatusHaptics(state.formError)
     // No BackHandler: the nav host pops this screen, which lets a predictive back swipe preview it.
     FuelLogBody(
         state = state,
@@ -803,7 +809,10 @@ private fun PriceChart(points: List<PricePoint>) {
                     color = if (change > 0.5) Danger else if (change < -0.5) Lime else TextSecondary,
                 )
             }
-            androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(110.dp).padding(vertical = 6.dp)) {
+            val reveal = rememberReveal(durationMs = 700)
+            androidx.compose.foundation.Canvas(
+                Modifier.fillMaxWidth().height(110.dp).padding(vertical = 6.dp).then(reveal.watch).sweepIn { reveal.at() },
+            ) {
                 val step = if (points.size > 1) size.width / (points.size - 1) else 0f
                 val xy = points.mapIndexed { i, p ->
                     Offset(i * step, size.height - ((p.rupeesPerLitre - lo) / span).toFloat() * size.height)
@@ -927,6 +936,7 @@ private fun TankList(tanks: List<TankHistoryRow>, onConfirmOutlier: (Long) -> Un
 @Composable
 private fun KmPerLChart(values: List<Double>) {
     val peak = (values.maxOrNull() ?: 0.0).coerceAtLeast(1.0)
+    val reveal = rememberReveal(count = values.size)
     SectionCard(header = { SectionLabel(text = "km/L per tank") }) {
         Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth().height(140.dp), verticalAlignment = Alignment.Bottom) {
@@ -938,10 +948,10 @@ private fun KmPerLChart(values: List<Double>) {
                     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
                         repeat(3) { Box(Modifier.fillMaxWidth().height(1.dp).background(Stroke)) }
                     }
-                    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
-                        values.forEach { kmPerL ->
+                    Row(Modifier.fillMaxSize().then(reveal.watch), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
+                        values.forEachIndexed { index, kmPerL ->
                             val fraction = (kmPerL / peak).toFloat().coerceIn(0.04f, 1f)
-                            Box(Modifier.weight(1f).fillMaxHeight(fraction).background(BlockLavender, ShapeXs))
+                            Box(Modifier.weight(1f).fillMaxHeight(fraction).growUp { reveal.at(index) }.background(BlockLavender, ShapeXs))
                         }
                     }
                 }
@@ -1007,7 +1017,7 @@ private fun FillSheet(state: FuelLogUiState, actions: FuelActions) {
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Full tank", style = MaterialTheme.typography.bodyLarge, color = TextPrimary)
-                Switch(checked = state.fullTank, onCheckedChange = actions.onFullTank)
+                ForgeSwitch(checked = state.fullTank, onCheckedChange = actions.onFullTank)
             }
             state.formError?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Danger) }
         }

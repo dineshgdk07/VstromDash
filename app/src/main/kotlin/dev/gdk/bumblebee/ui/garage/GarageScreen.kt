@@ -64,6 +64,8 @@ import dev.gdk.bumblebee.ui.components.StatTriple
 import dev.gdk.bumblebee.ui.components.StatTripleColumn
 import dev.gdk.bumblebee.ui.components.StatusChip
 import dev.gdk.bumblebee.ui.components.StatusChipTone
+import dev.gdk.bumblebee.ui.components.StaggerItem
+import dev.gdk.bumblebee.ui.components.rememberStagger
 import dev.gdk.bumblebee.ui.theme.BumblebeeTheme
 import dev.gdk.bumblebee.ui.theme.Canvas
 import dev.gdk.bumblebee.ui.theme.Lime
@@ -195,15 +197,18 @@ private fun GarageBody(
             add(Attention("Last tank ${(it.drop * 100).roundToInt()}% below your usual km/l. Find out why", urgent = false, onClick = onEfficiency))
         }
     }
+    // The first tiles enter one after another the first time the Garage opens.
+    val stagger = rememberStagger()
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .then(stagger.watch)
             .verticalScroll(rememberScrollState())
             .padding(top = 8.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text("How is the motorcycle", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
-        BikeHero(state, onOpenHealth = onOpenHealth, onOpenCheck = onOpenCheck)
+        StaggerItem(stagger, 0) { Text("How is the motorcycle", style = MaterialTheme.typography.titleLarge, color = TextPrimary) }
+        StaggerItem(stagger, 1) { BikeHero(state, onOpenHealth = onOpenHealth, onOpenCheck = onOpenCheck) }
         if (state.bikeMac == null) {
             BlockTile(
                 title = "Pair the bike",
@@ -224,8 +229,8 @@ private fun GarageBody(
                 )
             }
         }
-        extras?.ownership?.let { CostCard(it, onOpenCosts) }
-        SectionCard(header = { SectionLabel(text = "Bike") }) {
+        extras?.ownership?.let { StaggerItem(stagger, 2) { CostCard(it, onOpenCosts) } }
+        StaggerItem(stagger, 3) { SectionCard(header = { SectionLabel(text = "Bike") }) {
             Column(Modifier.padding(top = 8.dp)) {
                 ListRow(
                     title = "Fuel log",
@@ -298,7 +303,7 @@ private fun GarageBody(
                     trailing = { ListRowChevron() },
                 )
             }
-        }
+        } }
     }
 }
 

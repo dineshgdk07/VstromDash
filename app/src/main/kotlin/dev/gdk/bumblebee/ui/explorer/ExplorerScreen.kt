@@ -59,6 +59,9 @@ import dev.gdk.bumblebee.ui.components.StatPill
 import dev.gdk.bumblebee.ui.components.StatTone
 import dev.gdk.bumblebee.ui.components.StatTriple
 import dev.gdk.bumblebee.ui.components.StatTripleColumn
+import dev.gdk.bumblebee.ui.components.growRight
+import dev.gdk.bumblebee.ui.components.growUp
+import dev.gdk.bumblebee.ui.components.rememberReveal
 import dev.gdk.bumblebee.ui.ride.RideArchiveRow
 import dev.gdk.bumblebee.ui.ride.RideCalendar
 import dev.gdk.bumblebee.ui.ride.RideDetailPane
@@ -438,12 +441,13 @@ private fun PatternBody(kind: PatternKind, state: ExplorerUiState) {
 private fun MonthBars(state: ExplorerUiState) {
     val totals = state.monthTotals
     val peak = maxOf(totals.maxOfOrNull { it.km } ?: 0.0, state.projectedKm ?: 0.0).coerceAtLeast(1.0)
+    val reveal = rememberReveal(count = totals.size)
     Row(
-        Modifier.fillMaxWidth().height(120.dp),
+        Modifier.fillMaxWidth().height(120.dp).then(reveal.watch),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
-        totals.forEach { t ->
+        totals.forEachIndexed { index, t ->
             val current = t.month == state.month
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.Bottom, horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
@@ -452,7 +456,7 @@ private fun MonthBars(state: ExplorerUiState) {
                     color = TextPrimary,
                     maxLines = 1,
                 )
-                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.BottomCenter) {
+                Box(Modifier.fillMaxWidth().weight(1f).growUp { reveal.at(index) }, contentAlignment = Alignment.BottomCenter) {
                     val projected = state.projectedKm?.takeIf { current }
                     if (projected != null) {
                         Box(
@@ -565,8 +569,9 @@ private fun monthName(month: YearMonth): String =
 @Composable
 private fun KmBars(labels: List<String>, values: List<Double>) {
     val peak = (values.maxOrNull() ?: 0.0).coerceAtLeast(1.0)
-    labels.zip(values).forEach { (label, km) ->
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+    val reveal = rememberReveal(count = values.size, staggerMs = 40)
+    labels.zip(values).forEachIndexed { index, (label, km) ->
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().then(if (index == 0) reveal.watch else Modifier)) {
             Text(
                 label,
                 style = MaterialTheme.typography.labelSmall,
@@ -585,6 +590,7 @@ private fun KmBars(labels: List<String>, values: List<Double>) {
                         Modifier
                             .fillMaxHeight()
                             .fillMaxWidth(((km / peak).toFloat()).coerceIn(0.04f, 1f))
+                            .growRight { reveal.at(index) }
                             .background(Lime),
                     )
                 }

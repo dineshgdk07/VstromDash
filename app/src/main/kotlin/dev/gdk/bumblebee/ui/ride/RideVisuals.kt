@@ -87,6 +87,8 @@ import dev.gdk.bumblebee.ui.components.SectionLabel
 import dev.gdk.bumblebee.ui.components.StatTone
 import dev.gdk.bumblebee.ui.components.StatTriple
 import dev.gdk.bumblebee.ui.components.StatTripleColumn
+import dev.gdk.bumblebee.ui.components.growRight
+import dev.gdk.bumblebee.ui.components.rememberReveal
 import dev.gdk.bumblebee.ui.theme.BlockYellow
 import dev.gdk.bumblebee.ui.theme.Lime
 import dev.gdk.bumblebee.ui.theme.NumberMedium
@@ -700,11 +702,12 @@ private fun ShareMenu(actions: List<ShareAction>, onDismiss: () -> Unit) {
 
 @Composable
 internal fun Histogram(bands: List<BandShare>, onSelect: ((BandShare) -> Unit)? = null) {
+    val reveal = rememberReveal(count = bands.size, staggerMs = 40)
     Column(
-        Modifier.fillMaxWidth(),
+        Modifier.fillMaxWidth().then(reveal.watch),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        bands.forEach { band ->
+        bands.forEachIndexed { index, band ->
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -719,6 +722,7 @@ internal fun Histogram(bands: List<BandShare>, onSelect: ((BandShare) -> Unit)? 
                         Modifier
                             .fillMaxHeight()
                             .fillMaxWidth(band.fraction.coerceIn(0f, 1f))
+                            .growRight { reveal.at(index) }
                             .background(bandColor(band.band)),
                     )
                 }

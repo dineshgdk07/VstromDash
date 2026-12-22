@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,12 +36,12 @@ fun DueMeter(
     tone: StatusChipTone,
     modifier: Modifier = Modifier,
 ) {
-    val fill = tone.meterFill()
+    val fill = tone.toneFill()
     val onFill = tone.onMeterFill()
-    val clamped = fraction.coerceIn(0f, 1f)
+    val meter by rememberMeter(fraction.coerceIn(0f, 1f))
 
     Row(
-        modifier = modifier.height(40.dp),
+        modifier = modifier.height(40.dp).shakeOnce(tone == StatusChipTone.Overdue),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -64,19 +65,13 @@ fun DueMeter(
                 .weight(1f)
                 .height(40.dp)
                 .clip(ShapePill)
-                .background(SurfaceRaised, ShapePill),
-        ) {
-            Box(
-                Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth(clamped)
-                    .background(fill, ShapePill),
-            )
-        }
+                .background(SurfaceRaised, ShapePill)
+                .meterFill(fill) { meter },
+        )
     }
 }
 
-private fun StatusChipTone.meterFill(): Color = when (this) {
+private fun StatusChipTone.toneFill(): Color = when (this) {
     StatusChipTone.Ok -> Lime
     StatusChipTone.DueSoon -> BlockYellow
     StatusChipTone.Overdue -> Danger

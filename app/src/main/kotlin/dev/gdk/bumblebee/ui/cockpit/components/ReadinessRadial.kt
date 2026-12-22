@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -31,6 +32,7 @@ import dev.gdk.bumblebee.ui.theme.TextDisabled
 import dev.gdk.bumblebee.ui.theme.TextPrimary
 import dev.gdk.bumblebee.ui.theme.TextSecondary
 import dev.gdk.bumblebee.ui.theme.Warning
+import dev.gdk.bumblebee.ui.components.rememberMeter
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -42,8 +44,11 @@ fun ReadinessRadial(
     sweepScale: () -> Float = { 1f },
 ) {
     val arc = bandColor(score.band)
+    // The score moves between values on the needle spring; the start-up sequence scales it on top.
+    val meter by rememberMeter(score.percent.coerceIn(0, 100) / 100f)
+    val sweep: () -> Float = { meter * sweepScale() }
     if (compact) {
-        ReadinessRing(score, arc, modifier, sweepScale)
+        ReadinessRing(score, arc, modifier, sweep)
         return
     }
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -75,8 +80,7 @@ fun ReadinessRadial(
                     val stroke = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Round)
                     drawArc(SurfaceRaised, 145f, 250f, false, style = stroke)
                     if (score.band != ReadinessBand.COMPUTING) {
-                        val sweep = (250f * (score.percent.coerceIn(0, 100) / 100f) * sweepScale()).coerceIn(0f, 250f)
-                        drawArc(arc, 145f, sweep, false, style = stroke)
+                        drawArc(arc, 145f, (250f * sweep()).coerceIn(0f, 250f), false, style = stroke)
                     }
                 }
                 Text(
@@ -96,7 +100,7 @@ private fun ReadinessRing(score: ReadinessScore, arc: Color, modifier: Modifier,
             val stroke = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
             drawArc(SurfaceRaised, 145f, 250f, false, style = stroke)
             if (score.band != ReadinessBand.COMPUTING) {
-                val sweep = (250f * (score.percent.coerceIn(0, 100) / 100f) * sweepScale()).coerceIn(0f, 250f)
+                val sweep = (250f * sweepScale()).coerceIn(0f, 250f)
                 drawArc(arc, 145f, sweep, false, style = stroke)
             }
         }
