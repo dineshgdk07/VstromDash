@@ -5,6 +5,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.PowerManager
 import dev.gdk.bumblebee.DashApp
 import dev.gdk.bumblebee.ride.CrashDetector
 import dev.gdk.bumblebee.ride.CrashSample
@@ -16,6 +17,10 @@ import kotlin.math.sqrt
 /**
  * Samples the accelerometer only while a ride has recently been at speed. Speed comes from the
  * bike, or from phone GPS when the bike has gone quiet (a crash can drop the link).
+ *
+ * While it listens it holds a partial wake lock: with the screen off, Android may otherwise
+ * sleep between GPS fixes and drop accelerometer readings, which is exactly when a crash in a
+ * pocket or tank bag happens. The lock only lives while the ride is armed (at speed recently).
  */
 class CrashWatch(
     context: Context,
@@ -24,6 +29,11 @@ class CrashWatch(
     private val app = context.applicationContext as DashApp
     private val sensors = context.getSystemService(SensorManager::class.java)
     private val accel = sensors?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+    private val wake: PowerManager.WakeLock? = runCatching {
+        context.getSystemService(PowerManager::class.java)
+            ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "bumblebee:crashwatch")
+            ?.apply { setReferenceCounted(false) }
+    }.getOrNull()
     private val samples = ArrayDeque<CrashSample>()
     private val speeds = ArrayDeque<Pair<Long, Double>>()
     private var listening = false
@@ -55,18 +65,28 @@ class CrashWatch(
             samples.clear()
         }
         if (now < armedUntil && firedAt == null) start() else if (now >= armedUntil) stop()
+        // Each armed speed reading pushes the lock's own time-out on, so a lost stop() can't
+        // keep the phone awake for long.
+        if (listening) keepAwake()
     }
 
     fun stop() {
         if (!listening) return
         sensors?.unregisterListener(this)
         listening = false
+        runCatching { wake?.takeIf { it.isHeld }?.release() }
     }
 
     private fun start() {
         if (listening || accel == null) return
         sensors?.registerListener(this, accel, SensorManager.SENSOR_DELAY_GAME)
         listening = true
+        keepAwake()
+    }
+
+    private fun keepAwake() {
+        // Long enough to cover the arm hold plus the still period after an impact.
+        runCatching { wake?.acquire(WAKE_MS) }
     }
 
     override fun onSensorChanged(event: SensorEvent) {
@@ -107,5 +127,6 @@ class CrashWatch(
         const val REARM_MS = 120_000L
         const val BUFFER_MS = 60_000L
         const val EVAL_EVERY_MS = 500L
+        const val WAKE_MS = 3 * ARM_HOLD_MS
     }
 }

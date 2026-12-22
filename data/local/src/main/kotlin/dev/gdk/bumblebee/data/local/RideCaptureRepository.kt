@@ -839,7 +839,7 @@ class RideCaptureRepository(private val db: BumblebeeDb) {
         val end = if (ride.rideState == RIDE_PAUSED) {
             RideContinuity.finishTimestamp(lastSampleTs(id, ride.startTs), ride.startTs)
         } else {
-            now
+            now.coerceAtLeast(ride.startTs)
         }
         finishRideUnlocked(end)
     }

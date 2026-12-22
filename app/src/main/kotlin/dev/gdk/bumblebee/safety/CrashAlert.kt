@@ -13,6 +13,7 @@ import android.media.ToneGenerator
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import androidx.core.app.NotificationCompat
@@ -54,6 +55,8 @@ object CrashAlert {
 
     private val main = Handler(Looper.getMainLooper())
     private var tone: ToneGenerator? = null
+    /** Keeps the countdown ticking with the screen off; Handler delays pause in deep sleep. */
+    private var wake: PowerManager.WakeLock? = null
     private var appContext: Context? = null
     private var speedBefore = 0
     private var lat: Double? = null
@@ -84,6 +87,14 @@ object CrashAlert {
         val countdown = dev.gdk.bumblebee.dev.AdvancedPrefs(ctx).crashCountdownS
         dev.gdk.bumblebee.dev.DevLog.d("crash", "alarm started${if (test) " (practice)" else ""}, ${countdown}s, ${speedBeforeKmh} km/h before")
         _state.value = CrashAlertState(countdown, problem = problem(ctx), test = test)
+        wake = runCatching {
+            ctx.getSystemService(PowerManager::class.java)
+                ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "bumblebee:crashalarm")
+                ?.apply {
+                    setReferenceCounted(false)
+                    acquire((countdown + 60) * 1_000L)
+                }
+        }.getOrNull()
         tone = runCatching { ToneGenerator(AudioManager.STREAM_ALARM, 100) }.getOrNull()
         tone?.startTone(ToneGenerator.TONE_CDMA_EMERGENCY_RINGBACK)
         vibrate(ctx)
@@ -93,13 +104,19 @@ object CrashAlert {
         main.postDelayed(tick, 1_000L)
     }
 
-    /** The rider is fine. If help was already texted, say so to the same people. */
+    /**
+     * The rider is fine. Any text still waiting to be retried is dropped, so a crash alert can't
+     * go out after "I'm OK"; anyone it may already have reached gets told they're fine.
+     */
     fun cancel(context: Context) {
         val s = _state.value ?: return
         val ctx = context.applicationContext
         main.removeCallbacks(tick)
         stopNoise(ctx)
-        if (s.sent && !s.test) text(ctx, followUp = true)
+        releaseWake()
+        // Stop retries first, then follow up only with the people the alert may have reached.
+        val reached = SmsDelivery.stopAndReached()
+        if (s.sent && !s.test && reached.isNotEmpty()) text(ctx, followUp = true, to = reached)
         _state.value = null
         ctx.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
     }
@@ -112,8 +129,11 @@ object CrashAlert {
     }
 
     private fun sendHelp(ctx: Context) {
+        // Counts every contact the phone is now following, including ones waiting to retry, so
+        // the alarm reports the real outcome instead of "couldn't send" while a retry is queued.
         val count = text(ctx, followUp = false, test = _state.value?.test == true)
         stopNoise(ctx)
+        releaseWake()
         val s = _state.value ?: return
         _state.value = s.copy(
             secondsLeft = 0,
@@ -138,11 +158,14 @@ object CrashAlert {
     fun numbers(app: DashApp): List<String> =
         app.prefs.emergencyContacts.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }.take(3)
 
-    /** Texts every contact; returns how many it reached the phone's SMS queue for. */
-    fun text(ctx: Context, followUp: Boolean, test: Boolean = false): Int {
+    /**
+     * Texts every contact (or just [to]); returns how many the phone is now sending to or
+     * retrying, which [SmsDelivery.status] then follows to the real outcome.
+     */
+    fun text(ctx: Context, followUp: Boolean, test: Boolean = false, to: List<String>? = null): Int {
         if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) return 0
         val app = ctx.applicationContext as DashApp
-        val numbers = numbers(app)
+        val numbers = to ?: numbers(app)
         if (numbers.isEmpty()) return 0
         // The freshest fix wins: GPS may have caught up since the impact.
         val fix = app.latestGps.value
@@ -198,6 +221,11 @@ object CrashAlert {
                 vibrator.vibrate(pattern, 0)
             }
         }
+    }
+
+    private fun releaseWake() {
+        runCatching { wake?.takeIf { it.isHeld }?.release() }
+        wake = null
     }
 
     private fun stopNoise(ctx: Context) {

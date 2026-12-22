@@ -476,9 +476,14 @@ class BikeBridgeService : LifecycleService() {
         val windowMin = app.prefs.pauseWindowMin
         val gpsOnly = app.capture.isGpsOnly
         if (gpsOnly && windowMin > 0 && now - stationarySinceMs >= windowMin * 60_000L) {
+            // End where the bike stopped, not after the whole wait, and switch GPS off again.
+            val lastMoving = stationarySinceMs
             stationarySinceMs = now
-            lifecycleScope.launch(Dispatchers.IO) {
-                app.capture.endRideNow(System.currentTimeMillis())
+            lifecycleScope.launch {
+                withContext(Dispatchers.IO) { app.capture.endRideNow(lastMoving) }
+                publishGarageWidget(app)
+                syncGps(app)
+                refreshNotification()
             }
         }
     }
@@ -781,26 +786,32 @@ class BikeBridgeService : LifecycleService() {
                 .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
                 .setOngoing(true)
                 .build()
-        return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-                try {
-                    ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, types)
-                } catch (_: SecurityException) {
-                    ServiceCompat.startForeground(
-                        this, NOTIFICATION_ID, notification,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
-                    )
-                }
-            } else {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return try {
                 startForeground(NOTIFICATION_ID, notification)
+                true
+            } catch (e: SecurityException) {
+                Log.e(TAG, "cannot start foreground", e)
+                false
             }
-            true
-        } catch (e: SecurityException) {
-            Log.e(TAG, "cannot start foreground", e)
-            false
         }
+        // Android 14+ checks each type's permission: the bike link needs Nearby devices, GPS needs
+        // location. A fresh install has location before the bike is paired, so try location on its
+        // own too rather than giving up (stopping before startForeground crashes the app).
+        val attempts = intArrayOf(
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION,
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION,
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+        )
+        for (types in attempts) {
+            try {
+                ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, types)
+                return true
+            } catch (e: SecurityException) {
+                Log.w(TAG, "foreground type $types refused", e)
+            }
+        }
+        return false
     }
 
     companion object {
@@ -865,11 +876,34 @@ class BikeBridgeService : LifecycleService() {
             )
         }
 
+        /**
+         * Whether Android 14+ would let the service run in the foreground at all: it needs Nearby
+         * devices (bike link) or location (GPS). Starting it without either would crash the app,
+         * because the service would have to stop before calling startForeground.
+         */
+        fun canRunInForeground(context: Context): Boolean {
+            if (Build.VERSION.SDK_INT < 34) return true
+            fun granted(p: String) = ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
+            return granted(Manifest.permission.BLUETOOTH_CONNECT) ||
+                granted(Manifest.permission.BLUETOOTH_SCAN) ||
+                granted(Manifest.permission.ACCESS_FINE_LOCATION) ||
+                granted(Manifest.permission.ACCESS_COARSE_LOCATION)
+        }
+
         private fun launch(context: Context, intent: Intent) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            if (!canRunInForeground(context)) {
+                Log.w(TAG, "not starting: no Nearby devices or location permission yet")
+                return
+            }
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (e: IllegalStateException) {
+                // Android 12+ refuses some starts from the background; the next open retries.
+                Log.w(TAG, "start refused", e)
             }
         }
     }

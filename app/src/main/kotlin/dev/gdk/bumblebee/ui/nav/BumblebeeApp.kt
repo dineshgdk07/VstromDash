@@ -497,16 +497,27 @@ private class ProgressInputStream(input: java.io.InputStream, private val size: 
     }
 }
 
+/**
+ * Asks for location once and starts the bike service when it may run. Android 12+ wants precise
+ * and approximate asked for together (some phones ignore a precise-only ask). Ride tracks need
+ * precise; with approximate only the service still runs for the bike link, and Settings shows
+ * the location permission as missing.
+ */
 @Composable
 private fun GpsBinder() {
     val context = LocalContext.current
     val gps = remember { PhoneGps(context) }
-    var granted by remember { mutableStateOf(gps.hasPermission()) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        granted = it
+    fun anyLocation() = gps.hasPermission() ||
+        androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+        android.content.pm.PackageManager.PERMISSION_GRANTED
+    var granted by remember { mutableStateOf(anyLocation()) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        granted = result.values.any { it } || anyLocation()
     }
     LaunchedEffect(Unit) {
-        if (!granted) launcher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+        if (!granted) {
+            launcher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+        }
     }
     LaunchedEffect(granted) {
         if (!granted) return@LaunchedEffect

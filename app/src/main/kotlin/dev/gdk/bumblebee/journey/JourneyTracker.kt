@@ -17,6 +17,10 @@ import java.time.ZoneId
  * With auto-record on, guidance starting also starts a GPS ride if nothing is recording.
  */
 object JourneyTracker {
+    /** Maps' total distance, or null when it gave none: a "0 m" total means unknown, not zero. */
+    private fun tripKm(value: String?, unit: String?): Double? =
+        JourneyInsights.km(value, unit)?.takeIf { it > 0.0 }
+
     private var current: JourneyEntry? = null
     private var lastRemainingKm: Double? = null
     private var lastArrow: ArrowKind? = null
@@ -34,13 +38,19 @@ object JourneyTracker {
                         val eta = JourneyInsights.parseEta(step.eta)?.let {
                             JourneyInsights.arrivalAt(LocalDateTime.now(zone), it).atZone(zone).toInstant().toEpochMilli()
                         }
-                        current = JourneyEntry(now, null, prefs.pendingDestination, eta, JourneyInsights.km(step.distTotal, step.distTotalUnit), false)
+                        current = JourneyEntry(now, null, prefs.pendingDestination, eta, tripKm(step.distTotal, step.distTotalUnit), false)
                         prefs.pendingDestination = null
                         prefs.sharedEtaMinute = null
                         // Android can refuse a background service start; recording then waits for the rider.
                         if (prefs.autoRecord && app.capture.activeRideId == null) runCatching { BikeBridgeService.startGpsRide(app) }
                     }
                     lastRemainingKm = JourneyInsights.km(step.distTotal, step.distTotalUnit) ?: lastRemainingKm
+                    // Maps' first update often has no total yet (it reads as 0 m), so keep the
+                    // largest remaining distance seen as the trip's length.
+                    val km = tripKm(step.distTotal, step.distTotalUnit)
+                    current?.let { trip ->
+                        if (km != null && km > (trip.firstTotalKm ?: 0.0)) current = trip.copy(firstTotalKm = km)
+                    }
                     lastArrow = step.arrow
                 } else {
                     val trip = current ?: return@collect
