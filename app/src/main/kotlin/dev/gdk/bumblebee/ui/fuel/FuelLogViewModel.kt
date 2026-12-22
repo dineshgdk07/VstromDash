@@ -311,6 +311,10 @@ class FuelLogViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private suspend fun reload() {
+        // The top row falls back to the same tank figures the month card and tank list use, so
+        // it doesn't read "—" while the month below shows a km/L.
+        var topRangeKm: Double? = null
+        var topKmPerL: Double? = null
         val packed = withContext(Dispatchers.IO) {
             val events = app.capture.allFuel()
             val eco = app.capture.bikeEconomics(_ui.value.fuelBars)
@@ -331,6 +335,8 @@ class FuelLogViewModel(application: Application) : AndroidViewModel(application)
             val bike = app.latestTelemetry.value?.fuelEconKml
             val cluster = FuelEconomics.clusterAccuracy(bike, spans)?.summary.orEmpty()
             val avg = spans.filter { !it.outlier }.map { it.kmPerL }.takeIf { it.isNotEmpty() }?.average()
+            topRangeKm = range
+            topKmPerL = eco.tankKmPerL ?: avg
             val fmtDay = DateTimeFormatter.ofPattern("d MMM").withZone(ZoneId.systemDefault())
             val tanks = spans.asReversed().map { span ->
                 val close = fills.firstOrNull { it.id == span.closingFillId }
@@ -369,8 +375,8 @@ class FuelLogViewModel(application: Application) : AndroidViewModel(application)
         val zone = ZoneId.systemDefault()
         _ui.update {
             withMonth(it.copy(
-                rangeKm = triple.second.rangeKm,
-                tankKmPerL = triple.second.tankKmPerL,
+                rangeKm = topRangeKm ?: triple.second.rangeKm,
+                tankKmPerL = topKmPerL ?: triple.second.tankKmPerL,
                 rupeesPerKm = triple.second.cost?.rollingRupeesPerKm,
                 costPartial = triple.second.cost?.isPartial == true,
                 kmPerBarAvg = triple.second.kmPerBarAvg,

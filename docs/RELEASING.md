@@ -24,8 +24,13 @@ and signed by the `Release` workflow when a `v*` tag is pushed.
    | `BUMBLEBEE_KEY_PASSWORD` | key password |
    | `MAPS_API_KEY` | optional: Maps SDK key for the Google map display |
 
+   The same `MAPS_API_KEY` secret also goes into CI's pull request test builds, so they show the
+   Google map too. Without it, test builds hide the map and keep the turn card and cluster arrows.
+
 3. **If you use a Google key with an Android restriction,** add the release certificate's SHA-1
-   alongside the debug one:
+   alongside the debug one. Debug and test builds install as `dev.gdk.bumblebee.debug`, so the
+   restriction needs that package name with the debug key's SHA-1 as well as
+   `dev.gdk.bumblebee` with the release one, or the map stays blank in debug builds:
 
    ```bash
    keytool -list -v -keystore ~/keys/bumblebee-release.jks -alias bumblebee | grep SHA1

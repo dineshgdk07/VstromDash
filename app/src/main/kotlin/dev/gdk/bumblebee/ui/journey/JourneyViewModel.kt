@@ -80,9 +80,22 @@ class JourneyViewModel(application: Application) : AndroidViewModel(application)
         val routes = rides
             .map { it to it.toFact() }
             .filter { (_, f) -> f.km >= 15 }
+            // The same road ridden twice ("Bengaluru, 35 km" and "Bengaluru, 33 km") shows once:
+            // same name, within about 10% of the distance.
+            .distinctBy { (_, f) -> f.label.lowercase() to kotlin.math.round(kotlin.math.ln(f.km) * 10) }
             .take(6)
             .mapNotNull { (r, f) -> routeOf(r, f.label, f.km) }
-        val log = prefs.log
+        // Trips that started from Maps' notification have no destination; name them after
+        // where the ride that ended with them stopped, when there is one.
+        val log = prefs.log.map { e ->
+            val end = e.endTs
+            if (e.destination != null || end == null) return@map e
+            val place = rides.firstOrNull { r ->
+                val rideEnd = r.endTs ?: return@firstOrNull false
+                kotlin.math.abs(rideEnd - end) < 30 * 60_000L && !r.endPlace.isNullOrBlank()
+            }?.endPlace
+            if (place != null) e.copy(destination = place) else e
+        }
         val gps = app.latestGps.value ?: app.capture.lastParked()
         val bars = app.latestTelemetry.value?.fuelBars
         val range = app.capture.bikeEconomics(bars).rangeKm

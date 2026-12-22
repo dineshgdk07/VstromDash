@@ -599,12 +599,27 @@ private fun History(
         )
         return
     }
-    val byDay = state.shown.groupBy { FuelMonth.dateOf(it, zone) }
+    // Gauge drops outnumber fills many times over, so the month list shows fills unless asked.
+    // A picked day shows everything for that day.
+    var showDrops by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val drops = state.shown.count { !it.isFill }
+    val listed = if (showDrops || state.selectedDate != null) state.shown else state.shown.filter { it.isFill }
+    val byDay = listed.groupBy { FuelMonth.dateOf(it, zone) }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SectionLabel(
             text = if (state.selectedDate != null) "That day" else "History",
             count = state.shown.count { it.isFill },
         )
+        if (state.selectedDate == null && drops > 0) {
+            PillChip(
+                text = if (showDrops) "Hide gauge drops" else "Show $drops gauge drop${if (drops == 1) "" else "s"}",
+                selected = showDrops,
+                onClick = { showDrops = !showDrops },
+            )
+        }
+        if (listed.isEmpty()) {
+            Text("No fill-ups this month.", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+        }
         byDay.forEach { (date, entries) ->
             Text(dayHeader.format(date).uppercase(), style = MaterialTheme.typography.labelMedium, color = TextSecondary)
             entries.forEach { entry ->

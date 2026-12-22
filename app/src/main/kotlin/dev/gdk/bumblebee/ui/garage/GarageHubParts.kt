@@ -31,6 +31,8 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
@@ -190,7 +192,9 @@ private fun HealthRing(health: BikeHealth, onClick: () -> Unit, sweepScale: () -
     Column(
         Modifier
             .clip(ShapeMd)
-            .clickable(onClick = onClick)
+            .clickable(onClick = onClick, onClickLabel = "See what affects health")
+            // Read as one item: "Bike health 50 of 100, needs attention".
+            .semantics(mergeDescendants = true) { contentDescription = "Bike health ${health.score} of 100, ${health.label}" }
             .padding(4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp),

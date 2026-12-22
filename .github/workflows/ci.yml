@@ -28,6 +28,12 @@ jobs:
           else
             echo "::notice::No BUMBLEBEE_DEBUG_KEYSTORE_BASE64 secret, so this test APK has a one-off signature and won't install over an earlier test build (see docs/RELEASING.md)."
           fi
+      - name: Google map key (optional)
+        # Test builds show the Google map only when the repo has this secret.
+        env:
+          MAPS_API_KEY: ${{ secrets.MAPS_API_KEY }}
+        run: |
+          if [ -n "$MAPS_API_KEY" ]; then echo "MAPS_API_KEY=$MAPS_API_KEY" > local.properties; fi
       - name: Unit tests
         run: ./gradlew test
       - name: Debug build

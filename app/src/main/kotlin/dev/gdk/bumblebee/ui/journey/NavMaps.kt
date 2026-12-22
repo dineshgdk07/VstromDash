@@ -26,20 +26,24 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.google.android.gms.maps.CameraUpdateFactory
+import com.google.android.gms.maps.model.BitmapDescriptorFactory
 import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.MapStyleOptions
 import com.google.maps.android.compose.CameraMoveStartedReason
-import com.google.maps.android.compose.Circle
 import com.google.maps.android.compose.GoogleMap
 import com.google.maps.android.compose.MapProperties
 import com.google.maps.android.compose.MapUiSettings
+import com.google.maps.android.compose.Marker
+import com.google.maps.android.compose.MarkerState
 import com.google.maps.android.compose.Polyline
 import com.google.maps.android.compose.rememberCameraPositionState
 import dev.gdk.bumblebee.journey.NavState
@@ -55,6 +59,67 @@ import dev.gdk.bumblebee.ui.theme.TextPrimary
 import com.google.android.gms.maps.model.LatLng as GLatLng
 
 private const val FOLLOW_ZOOM = 16.5
+
+/**
+ * How close the follow camera sits: in tight before a turn, wider on a long stretch, so the turn
+ * is big when it matters and the road ahead shows when it doesn't.
+ */
+internal fun followZoom(toTurnM: Double?): Double = when {
+    toTurnM == null -> FOLLOW_ZOOM
+    toTurnM < 300 -> 17.5
+    toTurnM < 1_000 -> 16.5
+    toTurnM < 5_000 -> 15.5
+    else -> 14.5
+}
+
+/** Compass bearing, in degrees, of the route where the rider is: the segment after [index]. */
+internal fun routeBearing(points: List<dev.gdk.bumblebee.nav.LatLng>, index: Int): Float {
+    if (points.size < 2) return 0f
+    val i = index.coerceIn(0, points.size - 2)
+    val a = points[i]
+    val b = points[i + 1]
+    val lat1 = Math.toRadians(a.lat)
+    val lat2 = Math.toRadians(b.lat)
+    val dLng = Math.toRadians(b.lng - a.lng)
+    val y = kotlin.math.sin(dLng) * kotlin.math.cos(lat2)
+    val x = kotlin.math.cos(lat1) * kotlin.math.sin(lat2) - kotlin.math.sin(lat1) * kotlin.math.cos(lat2) * kotlin.math.cos(dLng)
+    return ((Math.toDegrees(kotlin.math.atan2(y, x)) + 360.0) % 360.0).toFloat()
+}
+
+/** The rider's marker: a white disc with an accent arrow pointing up, rotated by the map. */
+private fun riderArrow(density: Float): android.graphics.Bitmap {
+    val size = (40 * density).toInt()
+    val bmp = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+    val c = android.graphics.Canvas(bmp)
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    val r = size / 2f
+    paint.color = android.graphics.Color.WHITE
+    c.drawCircle(r, r, r * 0.92f, paint)
+    paint.color = Lime.toArgb()
+    val arrow = android.graphics.Path().apply {
+        moveTo(r, r * 0.35f)
+        lineTo(r * 1.45f, r * 1.5f)
+        lineTo(r, r * 1.22f)
+        lineTo(r * 0.55f, r * 1.5f)
+        close()
+    }
+    c.drawPath(arrow, paint)
+    return bmp
+}
+
+/** The destination: an accent dot in a white ring. */
+private fun destinationDot(density: Float): android.graphics.Bitmap {
+    val size = (22 * density).toInt()
+    val bmp = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+    val c = android.graphics.Canvas(bmp)
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    val r = size / 2f
+    paint.color = android.graphics.Color.WHITE
+    c.drawCircle(r, r, r, paint)
+    paint.color = Lime.toArgb()
+    c.drawCircle(r, r, r * 0.62f, paint)
+    return bmp
+}
 
 @Composable
 private fun RecenterChip(onClick: () -> Unit, modifier: Modifier) {
@@ -84,8 +149,9 @@ fun OsmRouteMap(state: NavState, modifier: Modifier = Modifier) {
     var follow by remember { mutableStateOf(true) }
     var camera by remember { mutableStateOf<MapCamera?>(null) }
     val here = state.here ?: route.points.first().let { dev.gdk.bumblebee.nav.LatLng(it.lat, it.lng) }
-    LaunchedEffect(here, follow) {
-        if (follow) camera = MapCamera(SlippyMap.worldX(here.lng), SlippyMap.worldY(here.lat), camera?.zoom ?: FOLLOW_ZOOM)
+    val autoZoom = followZoom(state.progress?.toTurnM)
+    LaunchedEffect(here, follow, autoZoom) {
+        if (follow) camera = MapCamera(SlippyMap.worldX(here.lng), SlippyMap.worldY(here.lat), autoZoom)
     }
     LaunchedEffect(camera, size) {
         val cam = camera ?: return@LaunchedEffect
@@ -130,7 +196,7 @@ fun OsmRouteMap(state: NavState, modifier: Modifier = Modifier) {
             drawCircle(Color.White, 9.dp.toPx(), me)
             drawCircle(Lime, 6.dp.toPx(), me)
             val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                textSize = 9.dp.toPx()
+                textSize = 11.sp.toPx()
                 color = android.graphics.Color.argb(170, 255, 255, 255)
             }
             val credit = "© OpenStreetMap contributors · route © openrouteservice.org"
@@ -166,24 +232,51 @@ fun GoogleRouteMap(state: NavState, modifier: Modifier = Modifier) {
     LaunchedEffect(camera.isMoving) {
         if (camera.isMoving && camera.cameraMoveStartedReason == CameraMoveStartedReason.GESTURE) follow = false
     }
-    LaunchedEffect(state.here, follow) {
-        val here = state.here ?: return@LaunchedEffect
-        if (follow) runCatching { camera.animate(CameraUpdateFactory.newLatLng(GLatLng(here.lat, here.lng)), 700) }
-    }
     val split = (state.progress?.index ?: 0).coerceIn(0, route.points.lastIndex)
+    // Heading-up while following: the road ahead points up the screen, tilted a little, and the
+    // zoom tightens before a turn. Panning stops following; Recenter brings it back.
+    val heading = remember(route, split) { routeBearing(route.points, split) }
+    val zoom = followZoom(state.progress?.toTurnM).toFloat()
+    LaunchedEffect(state.here, follow, zoom) {
+        val here = state.here ?: return@LaunchedEffect
+        if (!follow) return@LaunchedEffect
+        val target = CameraPosition.Builder()
+            .target(GLatLng(here.lat, here.lng))
+            .zoom(zoom)
+            .bearing(heading)
+            .tilt(45f)
+            .build()
+        runCatching { camera.animate(CameraUpdateFactory.newCameraPosition(target), 700) }
+    }
     val done = remember(route, split) { route.points.take(split + 1).map { GLatLng(it.lat, it.lng) } }
     val ahead = remember(route, split) { route.points.drop(split).map { GLatLng(it.lat, it.lng) } }
+    // Built once: a new style object on every GPS fix made the map re-apply its style each time.
+    val properties = remember { MapProperties(mapStyleOptions = MapStyleOptions(DARK_STYLE)) }
+    val uiSettings = remember {
+        MapUiSettings(zoomControlsEnabled = false, mapToolbarEnabled = false, myLocationButtonEnabled = false, compassEnabled = false)
+    }
+    val end = route.points.last()
+    val endState = remember(route) { MarkerState(GLatLng(end.lat, end.lng)) }
+    val hereState = remember { MarkerState(GLatLng(start.lat, start.lng)) }
+    LaunchedEffect(state.here) { state.here?.let { hereState.position = GLatLng(it.lat, it.lng) } }
+    val density = LocalDensity.current.density
     Box(modifier) {
         GoogleMap(
             modifier = Modifier.fillMaxSize(),
             cameraPositionState = camera,
-            properties = MapProperties(mapStyleOptions = MapStyleOptions(DARK_STYLE)),
-            uiSettings = MapUiSettings(zoomControlsEnabled = false, mapToolbarEnabled = false, myLocationButtonEnabled = false, compassEnabled = false),
+            properties = properties,
+            uiSettings = uiSettings,
         ) {
             if (done.size >= 2) Polyline(points = done, color = Color.White.copy(alpha = 0.35f), width = 16f)
             if (ahead.size >= 2) Polyline(points = ahead, color = Lime, width = 16f)
-            route.points.lastOrNull()?.let { Circle(center = GLatLng(it.lat, it.lng), radius = 12.0, fillColor = Lime, strokeColor = Color.White, strokeWidth = 4f) }
-            state.here?.let { Circle(center = GLatLng(it.lat, it.lng), radius = 8.0, fillColor = Color.White, strokeColor = Lime, strokeWidth = 8f) }
+            // Markers in screen pixels, not metres, so they stay visible at any zoom. Made inside
+            // the map's content, where the Maps SDK is ready to build icons.
+            val destIcon = remember { BitmapDescriptorFactory.fromBitmap(destinationDot(density)) }
+            val arrowIcon = remember { BitmapDescriptorFactory.fromBitmap(riderArrow(density)) }
+            Marker(state = endState, icon = destIcon, anchor = Offset(0.5f, 0.5f), title = state.destination.label)
+            if (state.here != null) {
+                Marker(state = hereState, icon = arrowIcon, anchor = Offset(0.5f, 0.5f), flat = true, rotation = heading, zIndex = 1f)
+            }
         }
         if (!follow) RecenterChip({ follow = true }, Modifier.align(Alignment.TopEnd))
     }

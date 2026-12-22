@@ -31,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import dev.gdk.bumblebee.ui.components.ForgeSwitch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -184,29 +185,68 @@ fun GarageSettingsScreen(
                 Text("Edit", style = MaterialTheme.typography.labelLarge, color = Lime)
             }
         }
+        // One card for the bike link: where it stands, one button that does the next sensible
+        // thing, and the rarer actions (scan for another bike, forget) as quiet links below.
+        var confirmForget by remember { mutableStateOf(false) }
+        if (confirmForget) {
+            dev.gdk.bumblebee.ui.components.ChunkyDialog(
+                title = "Forget this bike?",
+                body = "The app stops linking to it until you scan and pick it again. Rides and logs stay.",
+                dismissLabel = "Keep",
+                confirmLabel = "Forget",
+                onDismiss = { confirmForget = false },
+                onConfirm = {
+                    confirmForget = false
+                    model.forgetBike()
+                },
+                confirmStyle = dev.gdk.bumblebee.ui.components.ChunkyDialogConfirmStyle.Danger,
+            )
+        }
         SectionCard(header = { SectionLabel(text = "Bike") }) {
             Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val linked = state.connection is dev.gdk.bumblebee.ble.ConnectionState.Ready
+                val connecting = state.connection == dev.gdk.bumblebee.ble.ConnectionState.Connecting ||
+                    state.connection == dev.gdk.bumblebee.ble.ConnectionState.Discovering
+                val linkLine = when {
+                    state.bikeMac == null -> "No bike saved yet"
+                    linked -> "Connected"
+                    connecting -> "Connecting…"
+                    else -> "Not connected"
+                }
                 ListRow(
-                    title = "MAC",
+                    title = linkLine,
+                    subtitle = state.bikeMac,
                     showDivider = false,
-                    trailing = {
+                )
+                when {
+                    state.bikeMac == null || state.scanning -> ChunkyButton(
+                        text = if (state.scanning) "Stop scan" else "Find my bike",
+                        onClick = { if (state.scanning) model.stopScan() else requestThenScan() },
+                        style = ChunkyStyle.Lime,
+                    )
+                    linked || connecting -> ChunkyButton(text = "Disconnect", onClick = model::disconnectBike, style = ChunkyStyle.Outline)
+                    else -> ChunkyButton(text = "Connect", onClick = model::connectSaved, style = ChunkyStyle.Lime)
+                }
+                if (state.bikeMac != null && !state.scanning) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(
-                            text = state.bikeMac ?: "—",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextPrimary,
+                            "Scan for another bike",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Lime,
+                            modifier = Modifier
+                                .clickable(role = androidx.compose.ui.semantics.Role.Button) { requestThenScan() }
+                                .padding(vertical = 12.dp),
                         )
-                    },
-                )
-                GarageField(state.riderName, model::setRiderName, "Rider name")
-                ChunkyButton(text = "Save name", onClick = model::saveRiderName, style = ChunkyStyle.Lime)
-                ChunkyButton(
-                    text = if (state.scanning) "Stop scan" else "Scan",
-                    onClick = { if (state.scanning) model.stopScan() else requestThenScan() },
-                    style = ChunkyStyle.Lime,
-                )
-                ChunkyButton(text = "Connect", onClick = model::connectSaved, enabled = state.bikeMac != null, style = ChunkyStyle.Outline)
-                ChunkyButton(text = "Disconnect", onClick = model::disconnectBike, style = ChunkyStyle.Outline)
-                ChunkyButton(text = "Forget", onClick = model::forgetBike, enabled = state.bikeMac != null, style = ChunkyStyle.Danger)
+                        Text(
+                            "Forget this bike",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Danger,
+                            modifier = Modifier
+                                .clickable(role = androidx.compose.ui.semantics.Role.Button) { confirmForget = true }
+                                .padding(vertical = 12.dp),
+                        )
+                    }
+                }
                 state.devices.forEach { bike ->
                     val label = buildString {
                         append(bike.name ?: bike.mac)
@@ -224,6 +264,12 @@ fun GarageSettingsScreen(
                             .padding(vertical = 12.dp),
                     )
                 }
+                // Saved as you type, a moment after the last key.
+                GarageField(state.riderName, model::setRiderName, "Rider name")
+                LaunchedEffect(state.riderName) {
+                    kotlinx.coroutines.delay(800)
+                    model.autosaveRiderName()
+                }
             }
         }
         SectionCard(header = { SectionLabel(text = "Reminders") }) {
@@ -239,7 +285,12 @@ fun GarageSettingsScreen(
                 }
                 GarageField(state.remindDays, model::setRemindDays, "Days ahead", KeyboardType.Number)
                 GarageField(state.remindKm, model::setRemindKm, "Km ahead", KeyboardType.Number)
-                ChunkyButton(text = "Save reminder window", onClick = model::saveReminders, style = ChunkyStyle.Lime)
+                // Saved as you type; a blank or partly typed number waits until it reads as one.
+                LaunchedEffect(state.remindDays, state.remindKm) {
+                    kotlinx.coroutines.delay(800)
+                    model.autosaveReminders()
+                }
+                Text("Saved automatically.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
             }
         }
         SectionCard(header = { SectionLabel(text = "Ride") }) {
