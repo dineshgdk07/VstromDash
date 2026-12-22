@@ -28,9 +28,21 @@ class TransferViewModel(val repository: TransferGateway) : ViewModel() {
 
     private var preview: PackPreview? = null
 
-    fun onPackLoaded(preview: PackPreview) {
+    private var lastBackup: CheckRow? = null
+
+    /**
+     * With [known], the pack view adds a "Last backup" row: [lastBackup] in words ("9 days ago"),
+     * or null for never, marked as a warning when [stale].
+     */
+    fun onPackLoaded(preview: PackPreview, lastBackup: String? = null, stale: Boolean = false, known: Boolean = false) {
         this.preview = preview
+        this.lastBackup = if (known) CheckRow("Last backup", lastBackup ?: "never on this phone", if (stale) CheckState.WARNING else CheckState.DONE) else null
         _ui.value = packUi(preview)
+    }
+
+    /** A backup was just saved: the pack view, when it comes back, says so. */
+    fun onBackupSaved() {
+        lastBackup = CheckRow("Last backup", "today", CheckState.DONE)
     }
 
     private fun packUi(preview: PackPreview): TransferUi {
@@ -49,7 +61,7 @@ class TransferViewModel(val repository: TransferGateway) : ViewModel() {
                 CheckRow("Garage papers", "${bundle.documents.size} (${scans} scans)", CheckState.DONE),
                 CheckRow("Settings", "${bundle.settings.keyCount} values", CheckState.DONE),
                 CheckRow("Paired bike", if (bundle.prefs.bikeMac != null) "yes" else "no", CheckState.DONE),
-            ),
+            ) + listOfNotNull(lastBackup),
             message = preview.issues.firstOrNull()?.message,
             log = preview.issues.map { it.log },
             logOpen = false,
@@ -104,7 +116,7 @@ class TransferViewModel(val repository: TransferGateway) : ViewModel() {
                 detailLine = name,
                 step = "Saved",
                 progress = 1f,
-                message = "Copy this file to the other phone (or open it in the other build) and choose Bring in.",
+                message = "Keep this file off the phone (Google Drive, a computer or another phone). To restore, open it there and choose Bring in.",
                 lines = ui.lines + line("Saved $name, ${size(bytes)}"),
                 canSave = true,
             )

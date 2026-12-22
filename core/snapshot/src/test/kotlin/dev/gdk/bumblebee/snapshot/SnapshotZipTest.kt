@@ -248,8 +248,9 @@ class SnapshotSpoolTest {
             org.junit.Assert.assertEquals("rc.pdf", file.relativePath)
             org.junit.Assert.assertArrayEquals(scan, file.bytes)
             // On disk, not in the parsed entries.
-            org.junit.Assert.assertEquals(1, dir.listFiles()!!.size)
-            org.junit.Assert.assertEquals(scan.size.toLong(), dir.listFiles()!!.single().length())
+            val scans = dir.listFiles()!!.filter { it.name.startsWith("scan-") }
+            org.junit.Assert.assertEquals(1, scans.size)
+            org.junit.Assert.assertEquals(scan.size.toLong(), scans.single().length())
         } finally {
             dir.deleteRecursively()
         }

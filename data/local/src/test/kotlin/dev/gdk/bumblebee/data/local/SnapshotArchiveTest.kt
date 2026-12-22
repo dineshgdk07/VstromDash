@@ -156,6 +156,40 @@ class SnapshotArchiveTest {
     }
 
     @Test
+    fun `a big pack goes out and comes in a row at a time`() = runTest {
+        val rideId = db.rideDao().insert(ride(startTs = 42L))
+        db.telemetryDao().insertAll(
+            List(1203) { i ->
+                TelemetrySampleEntity(
+                    rideId = rideId, ts = i.toLong(), speedKmh = i % 100, odometerKm = 500 + i / 60,
+                    tripAKm = 0.0, tripBKm = 0.0, fuelBars = if (i % 2 == 0) 5 else null, fuelEconKml = null,
+                )
+            },
+        )
+        db.trackDao().insertAll(List(701) { i -> track(rideId, lat = 12.0 + i / 1e4).copy(ts = i.toLong()) })
+        val captured = SnapshotArchive(db, garage).capture()
+        assertTrue(captured.bundle.telemetry.isEmpty())
+        val bytes = ByteArrayOutputStream().also { writeSnapshot(it, captured.bundle, "debug", 1L) }.toByteArray()
+        val spool = File(createTempDir(), "spool")
+        val ready = readSnapshot(ByteArrayInputStream(bytes), spoolDir = spool) as SnapshotRead.Ready
+        assertEquals(1203, ready.manifest.counts["telemetry_samples"])
+        val destDb = BumblebeeDb.inMemory(ApplicationProvider.getApplicationContext())
+        val destGarage = File(createTempDir(), "garage").apply { mkdirs() }
+        try {
+            SnapshotArchive(destDb, destGarage).apply(ready.bundle, overwriteClashes = false)
+            val ride = destDb.rideDao().allNewestFirst().single()
+            val samples = destDb.telemetryDao().forRide(ride.id)
+            assertEquals(1203, samples.size)
+            assertEquals(null, samples[1].fuelBars)
+            assertEquals(5, samples[2].fuelBars)
+            assertEquals(701, destDb.trackDao().countForRide(ride.id))
+        } finally {
+            destDb.close()
+            spool.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `overwrite replaces tracks and keep does not`() = runTest {
         val replaced = pair()
         replaced.second.apply(incomingTracks(), overwriteClashes = true)

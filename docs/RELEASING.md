@@ -74,3 +74,37 @@ and signed by the `Release` workflow when a `v*` tag is pushed.
 The tag sets the version: `v1.2.3` gives versionName `1.2.3` and versionCode `10203`. Always bump
 the tag; Android refuses an update with a lower or equal versionCode. A suffix doesn't count, so
 `v1.0.0-rc1` and `v1.0.0` share a code: test candidates with `-PdebugSignRelease` instead of tagging them.
+
+## Test builds from pull requests
+
+Every CI run on a pull request or `main` keeps its debug APK for 14 days. To get one on the phone:
+open the pull request → **Checks** → **CI** → **Summary**, scroll to **Artifacts** and download
+`bumblebee-debug-N` (GitHub's mobile app can't download these; use a browser signed in to
+GitHub). It comes as a zip: open it and install the APK inside.
+
+The debug build is a separate app (**dev.gdk.bumblebee.debug**) beside the release one, with its
+own rides and settings, so testing never touches the real app's data.
+
+**One-time, so each test build installs over the last:** CI signs with your debug key if you give
+it one. Without it, every run makes its own key and a new test build only installs after the old
+one is uninstalled.
+
+1. Use the debug key Android Studio already made on your computer, `~/.android/debug.keystore`
+   (password `android`, alias `androiddebugkey`). If you have none, make one:
+
+   ```bash
+   keytool -genkeypair -v -keystore ~/.android/debug.keystore -storepass android \
+     -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
+     -dname "CN=Android Debug,O=Android,C=US"
+   ```
+
+2. Add it as a repository secret (Settings → Secrets and variables → Actions):
+
+   | Secret | Value |
+   | --- | --- |
+   | `BUMBLEBEE_DEBUG_KEYSTORE_BASE64` | `base64 -w0 ~/.android/debug.keystore` |
+
+3. Uninstall the debug app once, then install the next test build. From then on each one installs
+   over the one before.
+
+This is a debug key, not the release key: keep the release keystore out of it.

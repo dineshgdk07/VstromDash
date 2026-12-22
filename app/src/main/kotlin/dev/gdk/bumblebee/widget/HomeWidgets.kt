@@ -143,10 +143,14 @@ object HomeWidgets {
                     BitmapFactory.decodeResource(app.resources, profile.variant.image, opts)
                 }.getOrNull()
                 val health = runCatching { loadGarageExtras(app, odo).health.score }.getOrNull()
+                val bars = app.latestTelemetry.value?.fuelBars ?: snap.fuelBars
+                // Worked out fresh from the bars, as the Fuel widget does; the saved snapshot's range
+                // is only a fallback.
+                val range = runCatching { app.capture.bikeEconomics(bars).rangeKm?.toInt() }.getOrNull() ?: snap.rangeKm
                 Bike(
                     BikeWidget(
-                        "V-Strom 250 SX", profile.regNo, app.latestTelemetry.value?.fuelBars ?: snap.fuelBars,
-                        snap.rangeKm, odo, app.connection.value is dev.gdk.bumblebee.ble.ConnectionState.Ready, health, liveKm(app), bike,
+                        "V-Strom 250 SX", profile.regNo, bars,
+                        range, odo, app.connection.value is dev.gdk.bumblebee.ble.ConnectionState.Ready, health, liveKm(app), bike,
                     ),
                 )
             }
