@@ -207,7 +207,7 @@ private fun GarageBody(
             .padding(top = 8.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        StaggerItem(stagger, 0) { Text("How is the motorcycle", style = MaterialTheme.typography.titleLarge, color = TextPrimary) }
+        StaggerItem(stagger, 0) { Text("Your bike today", style = MaterialTheme.typography.titleLarge, color = TextPrimary) }
         StaggerItem(stagger, 1) { BikeHero(state, onOpenHealth = onOpenHealth, onOpenCheck = onOpenCheck) }
         if (state.bikeMac == null) {
             BlockTile(
@@ -337,9 +337,15 @@ private fun CostCard(o: Ownership, onClick: () -> Unit) {
             color = TextSecondary,
         )
         SplitBar(o.fuelFraction.toFloat(), Modifier.padding(top = 12.dp))
+        // With no service costs logged the split says nothing useful, so ask for them instead.
+        val noServiceCosts = o.fuelFraction >= 0.999 && (o.servicePerKm ?: 0.0) <= 0.0
         Row(Modifier.padding(top = 6.dp)) {
             Text("Fuel ${(o.fuelFraction * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = Lime, modifier = Modifier.weight(1f))
-            Text("Service ${100 - (o.fuelFraction * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = BlockLavender)
+            Text(
+                if (noServiceCosts) "Add service costs to see the split" else "Service ${100 - (o.fuelFraction * 100).roundToInt()}%",
+                style = MaterialTheme.typography.labelSmall,
+                color = BlockLavender,
+            )
         }
     }
 }

@@ -101,7 +101,11 @@ class GoogleRouting(private val key: String, private val identity: Map<String, S
         }
     }
 
-    override suspend fun route(from: LatLng, to: PlaceHit): NavRoute {
+    // Decoding every step's polyline and matching it to the route is real work on a long trip;
+    // it runs off the main thread (the HTTP call already moves to IO on its own).
+    override suspend fun route(from: LatLng, to: PlaceHit): NavRoute = withContext(Dispatchers.Default) { routeOffMain(from, to) }
+
+    private suspend fun routeOffMain(from: LatLng, to: PlaceHit): NavRoute {
         fun point(p: LatLng) = JSONObject().put("location", JSONObject().put("latLng", JSONObject().put("latitude", p.lat).put("longitude", p.lng)))
         val destination = when {
             to.placeId != null -> JSONObject().put("placeId", to.placeId)
@@ -194,10 +198,15 @@ class OrsRouting(private val key: String) : Routing {
         }
     }
 
-    override suspend fun route(from: LatLng, to: PlaceHit): NavRoute {
+    override suspend fun route(from: LatLng, to: PlaceHit): NavRoute = withContext(Dispatchers.Default) { routeOffMain(from, to) }
+
+    private suspend fun routeOffMain(from: LatLng, to: PlaceHit): NavRoute {
         val dest = to.at ?: search(to.label, from).firstOrNull()?.at ?: throw RoutingException("Couldn't find ${to.label}.")
         val body = JSONObject()
             .put("coordinates", JSONArray().put(JSONArray().put(from.lng).put(from.lat)).put(JSONArray().put(dest.lng).put(dest.lat)))
+            // ORS has no motorcycle profile. Its "highways" are motorways, which in India are the
+            // expressways two-wheelers aren't allowed on, so the car route leaves them out.
+            .put("options", JSONObject().put("avoid_features", JSONArray().put("highways")))
             .put("instructions", true)
             .put("language", "en")
             .put("units", "m")

@@ -19,6 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.gdk.bumblebee.ui.cockpit.PillarStatus
@@ -93,9 +95,22 @@ fun ReadinessRadial(
     }
 }
 
+/** The small ring on the Cockpit, captioned so it isn't mistaken for the Garage's health score. */
 @Composable
 private fun ReadinessRing(score: ReadinessScore, arc: Color, modifier: Modifier, sweepScale: () -> Float) {
-    Box(modifier.size(56.dp), contentAlignment = Alignment.Center) {
+    val spoken = if (score.band == ReadinessBand.COMPUTING) "Readiness: checking" else "Readiness ${score.percent} of 100"
+    Column(
+        modifier.semantics(mergeDescendants = true) { contentDescription = spoken },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        ReadinessRingDial(score, arc, sweepScale)
+        Text("READINESS", style = MaterialTheme.typography.labelSmall, color = TextSecondary, maxLines = 1)
+    }
+}
+
+@Composable
+private fun ReadinessRingDial(score: ReadinessScore, arc: Color, sweepScale: () -> Float) {
+    Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(56.dp)) {
             val stroke = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
             drawArc(SurfaceRaised, 145f, 250f, false, style = stroke)

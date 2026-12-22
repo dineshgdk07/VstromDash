@@ -97,6 +97,14 @@ class GarageSettingsViewModel(application: Application) : AndroidViewModel(appli
         _ui.update { it.copy(riderName = name, status = "Rider name saved.") }
     }
 
+    /** Saves the typed name once it's settled; a blank field waits rather than becoming "RIDER". */
+    fun autosaveRiderName() {
+        val name = _ui.value.riderName.trim()
+        if (name.isEmpty() || name == app.prefs.riderName) return
+        app.prefs.riderName = name
+        _ui.update { it.copy(status = "Rider name saved.") }
+    }
+
     fun setRemindersEnabled(on: Boolean) {
         app.prefs.remindersEnabled = on
         _ui.update { it.copy(remindersEnabled = on, status = if (on) "Reminders on." else "Reminders off.") }
@@ -104,6 +112,17 @@ class GarageSettingsViewModel(application: Application) : AndroidViewModel(appli
 
     fun setRemindDays(value: String) { _ui.update { it.copy(remindDays = value) } }
     fun setRemindKm(value: String) { _ui.update { it.copy(remindKm = value) } }
+
+    /** Saves the reminder window once both fields read as numbers and something changed. */
+    fun autosaveReminders() {
+        val days = _ui.value.remindDays.toIntOrNull()?.takeIf { it in 1..365 } ?: return
+        val km = _ui.value.remindKm.toIntOrNull()?.takeIf { it in 1..20_000 } ?: return
+        if (days == app.prefs.remindDays && km == app.prefs.remindKm) return
+        app.prefs.remindDays = days
+        app.prefs.remindKm = km
+        app.prefs.lastReminderStamp = ""
+        _ui.update { it.copy(status = "Remind $days days or $km km ahead.") }
+    }
 
     fun saveReminders() {
         app.prefs.remindDays = _ui.value.remindDays.toIntOrNull() ?: 14

@@ -153,7 +153,7 @@ private fun CockpitContent(
             BikeHeroCard(
                 model = "V-Strom 250 SX",
                 connection = state.connection,
-                verdict = readinessShout(state.readiness),
+                verdict = readinessShout(state.readiness, state.connection),
                 score = state.readiness,
                 onOpen = { readinessOpen = true },
             )
@@ -243,11 +243,19 @@ private fun RightNow(state: CockpitUiState) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             val cell = Modifier.weight(1f).fillMaxHeight()
+            // With the bike quiet, show the last saved reading dimmed instead of a bare dash.
+            val liveBars = state.fuelBars
+            val lastBars = state.lastFuelBars
             NowTile(
                 Icons.Rounded.LocalGasStation,
                 "Fuel",
-                state.fuelBars?.let { "$it bars" } ?: "—",
-                caption = state.rangeKm?.let { "${it.toInt()} km est." },
+                (liveBars ?: lastBars)?.let { "$it bars" } ?: "—",
+                caption = when {
+                    liveBars != null -> state.rangeKm?.let { "${it.toInt()} km est." }
+                    lastBars != null -> "last reading"
+                    else -> "start the bike"
+                },
+                valueColor = if (liveBars == null) TextSecondary else TextPrimary,
                 modifier = cell,
             )
             val milestone = state.milestone
@@ -263,7 +271,14 @@ private fun RightNow(state: CockpitUiState) {
                 captionColor = if (milestone?.justCrossed != null) Lime else TextSecondary,
                 progress = milestone?.takeIf { it.justCrossed == null }?.fraction,
             )
-            NowTile(Icons.Rounded.Route, "Today", todayValue(state.todayKm), modifier = cell)
+            NowTile(
+                Icons.Rounded.Route,
+                "Today",
+                todayValue(state.todayKm),
+                caption = if (state.todayKm <= 0.0) "no ride yet" else formatMoving(state.todayMovingSec) + " moving",
+                valueColor = if (state.todayKm <= 0.0) TextSecondary else TextPrimary,
+                modifier = cell,
+            )
         }
     }
 }
@@ -277,6 +292,7 @@ private fun NowTile(
     caption: String? = null,
     captionColor: Color = TextSecondary,
     progress: Float? = null,
+    valueColor: Color = TextPrimary,
 ) {
     Column(
         modifier
@@ -294,7 +310,7 @@ private fun NowTile(
                 modifier = Modifier.padding(start = 6.dp),
             )
         }
-        LiveNumber(value, style = NumberMedium, color = TextPrimary)
+        LiveNumber(value, style = NumberMedium, color = valueColor)
         caption?.let {
             Text(it, style = MaterialTheme.typography.labelSmall, color = captionColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -634,11 +650,21 @@ private fun contextPages(state: CockpitUiState): List<ContextPage> = buildList {
     state.parked?.let { add(ContextPage.Parked(parkedAgo(it.ts), it)) }
 }
 
-internal fun readinessShout(score: ReadinessScore): String {
+/**
+ * The headline under the bike. A paired bike that isn't linked yet never reads "ready to ride":
+ * fuel and the link are unknown until it talks, so the headline follows the link instead.
+ */
+internal fun readinessShout(score: ReadinessScore, connection: ConnectionState? = null): String {
     val checks = score.pillars.count {
         it.status == PillarStatus.CAUTION || it.status == PillarStatus.NOT_READY
     }
+    val link = score.pillars.firstOrNull { it.name == "Link" }
+    val pairedButQuiet = connection != null && connection !is ConnectionState.Ready &&
+        link?.status == PillarStatus.UNKNOWN && link.detail != "pair your bike"
+    val connecting = connection == ConnectionState.Connecting || connection == ConnectionState.Discovering
     return when {
+        pairedButQuiet && connecting -> "CONNECTING TO BIKE"
+        pairedButQuiet && checks == 0 -> "WAITING FOR BIKE"
         score.band == ReadinessBand.READY -> "READY TO RIDE"
         score.band == ReadinessBand.COMPUTING -> "CHECKING"
         checks == 1 -> "CHECK 1 THING"
@@ -648,7 +674,7 @@ internal fun readinessShout(score: ReadinessScore): String {
 }
 
 private fun todayValue(km: Double): String =
-    if (km <= 0.0) "—" else String.format(Locale.US, "%.1f km", km)
+    if (km <= 0.0) "0 km" else String.format(Locale.US, "%.1f km", km)
 
 private fun formatMoving(sec: Int): String {
     val h = sec / 3600
