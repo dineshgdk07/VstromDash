@@ -112,4 +112,16 @@ class FuelLogLinesTest {
         val millis = fillMillis(LocalDate.of(2026, 10, 12), LocalTime.of(19, 42, 31), zone)
         assertEquals(LocalDateTime.of(2026, 10, 12, 19, 42).toInstant(zone).toEpochMilli(), millis)
     }
+
+    @Test fun `an old fill saved at noon shows time not set and keeps its km per litre`() {
+        val timed = byId(lines(listOf(fill(1, at(1), 1000, litres = 10.0), fill(2, at(5, 12), 1400, litres = 8.0)), zone))
+        val untimed = byId(
+            lines(listOf(fill(1, at(1), 1000, litres = 10.0), fill(2, at(5, 12), 1400, litres = 8.0).copy(timeSet = false)), zone),
+        )
+        assertEquals("5 Oct · time not set", untimed.getValue(2).whenLabel)
+        assertEquals(false, untimed.getValue(2).timeSet)
+        assertEquals("5 Oct · 12:00 PM", timed.getValue(2).whenLabel)
+        assertEquals(timed.getValue(2).tankKmPerL, untimed.getValue(2).tankKmPerL)
+        assertEquals(50.0, untimed.getValue(2).tankKmPerL!!, 1e-9)
+    }
 }

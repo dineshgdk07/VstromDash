@@ -3,7 +3,7 @@ package dev.gdk.bumblebee.snapshot
 object SnapshotFormat {
     const val MAGIC = "bumblebee-snapshot"
     const val FORMAT = 1
-    const val APP_SCHEMA = 10
+    const val APP_SCHEMA = 11
     const val EXTENSION = "bbpack"
 }
 

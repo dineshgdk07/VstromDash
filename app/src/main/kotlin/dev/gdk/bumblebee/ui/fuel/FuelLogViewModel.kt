@@ -57,6 +57,8 @@ data class FuelLogEntry(
     val tankLitres: Double? = null,
     /** The tank is far off the usual and the rider has not confirmed it. */
     val tankOutlier: Boolean = false,
+    /** False for a fill the old form saved at noon: nobody knows its time of day. */
+    val timeSet: Boolean = true,
 )
 
 data class TankHistoryRow(
@@ -87,6 +89,8 @@ data class FuelLogUiState(
     val date: LocalDate = LocalDate.now(),
     /** Time of the fill, to the minute. */
     val time: LocalTime = nowToMinute(),
+    /** Editing an old fill with no known time, and the rider has not picked one yet. */
+    val timeUnset: Boolean = false,
     val barsAfter: String = "6",
     val litres: String = "",
     val rupees: String = "",
@@ -152,7 +156,7 @@ class FuelLogViewModel(application: Application) : AndroidViewModel(application)
 
     fun setOdo(value: String) { _ui.update { it.copy(odo = value) } }
     fun setDate(value: LocalDate) { _ui.update { it.copy(date = value, formError = null) } }
-    fun setTime(value: LocalTime) { _ui.update { it.copy(time = value.truncatedTo(ChronoUnit.MINUTES), formError = null) } }
+    fun setTime(value: LocalTime) { _ui.update { it.copy(time = value.truncatedTo(ChronoUnit.MINUTES), timeUnset = false, formError = null) } }
     fun setBarsAfter(value: String) { _ui.update { it.copy(barsAfter = value) } }
     fun setLitres(value: String) { _ui.update { it.copy(litres = value) } }
     fun setRupees(value: String) { _ui.update { it.copy(rupees = value) } }
@@ -182,6 +186,7 @@ class FuelLogViewModel(application: Application) : AndroidViewModel(application)
                 odo = it.odometerKm?.toString() ?: "",
                 date = LocalDate.now(),
                 time = nowToMinute(),
+                timeUnset = false,
                 barsAfter = it.fuelBars?.toString() ?: "6",
                 litres = "",
                 rupees = "",
@@ -205,6 +210,7 @@ class FuelLogViewModel(application: Application) : AndroidViewModel(application)
                 odo = entry.odometerKm.toString(),
                 date = at.toLocalDate(),
                 time = at.toLocalTime().truncatedTo(ChronoUnit.MINUTES),
+                timeUnset = !entry.timeSet,
                 barsAfter = entry.barsAfter.toString(),
                 litres = entry.litres?.toString() ?: "",
                 rupees = entry.rupees?.toString() ?: "",
@@ -237,7 +243,11 @@ class FuelLogViewModel(application: Application) : AndroidViewModel(application)
             withContext(Dispatchers.IO) {
                 val full = _ui.value.fullTank
                 if (editingId != null) {
-                    app.capture.updateFuel(editingId, odo, bars, litres, rupees, note, ts, isFullTank = full)
+                    app.capture.updateFuel(
+                        editingId, odo, bars, litres, rupees, note, ts,
+                        isFullTank = full,
+                        timeSet = !_ui.value.timeUnset,
+                    )
                 } else {
                     app.capture.logRefuel(odo, bars, litres, rupees, note, ts, isFullTank = full)
                 }
@@ -279,6 +289,7 @@ class FuelLogViewModel(application: Application) : AndroidViewModel(application)
                     ev.id, ev.odometerKm, ev.barsAfter, ev.litres, ev.cost, ev.note, ev.ts,
                     isFullTank = ev.isFullTank,
                     outlierConfirmed = true,
+                    timeSet = ev.timeSet,
                 )
             }
             reload()
@@ -443,7 +454,7 @@ internal fun lines(events: List<FuelEventEntity>, zone: ZoneId = ZoneId.systemDe
         FuelLogEntry(
             id = ev.id,
             ts = ev.ts,
-            whenLabel = fmt.format(Instant.ofEpochMilli(ev.ts).atZone(zone)),
+            whenLabel = whenLabel(ev, fmt, zone),
             type = ev.type,
             isFill = isFill,
             odometerKm = ev.odometerKm,
@@ -474,9 +485,18 @@ internal fun lines(events: List<FuelEventEntity>, zone: ZoneId = ZoneId.systemDe
             tankKm = tank?.km,
             tankLitres = tank?.litres,
             tankOutlier = tank?.outlier == true,
+            timeSet = ev.timeSet,
         )
     }
 }
+
+/** "12 Oct · 7:42 PM", or "12 Oct · time not set" for a fill the old form saved at noon. */
+private fun whenLabel(ev: FuelEventEntity, fmt: DateTimeFormatter, zone: ZoneId): String {
+    val at = Instant.ofEpochMilli(ev.ts).atZone(zone)
+    return if (ev.timeSet) fmt.format(at) else "${DateTimeFormatter.ofPattern("d MMM").format(at)} · $TIME_NOT_SET"
+}
+
+internal const val TIME_NOT_SET = "time not set"
 
 internal fun storyFor(
     isFill: Boolean,

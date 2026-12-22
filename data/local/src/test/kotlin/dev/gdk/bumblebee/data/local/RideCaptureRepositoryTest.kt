@@ -209,6 +209,18 @@ class RideCaptureRepositoryTest {
     }
 
     @Test
+    fun `an old fill keeps time not set until the rider picks a time`() = runTest {
+        repo.logRefuel(odometerKm = 1000, barsAfter = 6, litres = 8.0, cost = 400.0, note = "HP", ts = 1L)
+        val id = db.fuelDao().allChronological().single().id
+        assertTrue(db.fuelDao().byId(id)!!.timeSet)
+        db.fuelDao().update(db.fuelDao().byId(id)!!.copy(timeSet = false))
+        repo.updateFuel(id, odometerKm = 1000, barsAfter = 6, litres = 8.5, cost = 400.0, note = "HP", ts = 1L, timeSet = false)
+        assertEquals(false, db.fuelDao().byId(id)!!.timeSet)
+        repo.updateFuel(id, odometerKm = 1000, barsAfter = 6, litres = 8.5, cost = 400.0, note = "HP", ts = 5L)
+        assertTrue(db.fuelDao().byId(id)!!.timeSet)
+    }
+
+    @Test
     fun `merge stitches chained sessions into one listed ride`() = runTest {
         repo.startRide(0L)
         repo.onTelemetry(frame(odo = 1000), 0L)

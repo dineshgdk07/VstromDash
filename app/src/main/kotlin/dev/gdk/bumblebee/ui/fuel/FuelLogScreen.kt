@@ -603,7 +603,11 @@ private fun History(
         byDay.forEach { (date, entries) ->
             Text(dayHeader.format(date).uppercase(), style = MaterialTheme.typography.labelMedium, color = TextSecondary)
             entries.forEach { entry ->
-                val time = timeOfDay.format(Instant.ofEpochMilli(entry.ts).atZone(zone))
+                val time = if (entry.timeSet) {
+                    timeOfDay.format(Instant.ofEpochMilli(entry.ts).atZone(zone))
+                } else {
+                    TIME_NOT_SET.replaceFirstChar { it.uppercase() }
+                }
                 if (entry.isFill) {
                     FillRow(entry, time, onEdit = { onEdit(entry) }, onDelete = { onDelete(entry) }, onReceipt = { onReceipt(entry) })
                 } else {
@@ -992,7 +996,7 @@ private fun FillSheet(state: FuelLogUiState, actions: FuelActions) {
             FuelField(state.odo, actions.onOdo, "Odo km", state.odometerKm?.toString() ?: "", KeyboardType.Number)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 DateField("Date", state.date, actions.onDate, modifier = Modifier.weight(1f))
-                TimeField("Time", state.time, actions.onTime, modifier = Modifier.weight(1f))
+                TimeField(if (state.timeUnset) "Time (not set)" else "Time", state.time, actions.onTime, modifier = Modifier.weight(1f))
             }
             FuelField(
                 value = state.note,
@@ -1055,7 +1059,7 @@ private suspend fun shareReceipt(context: Context, entry: FuelLogEntry) {
     val receipt = FuelReceipt(
         id = entry.id,
         date = receiptDate.format(at).uppercase(java.util.Locale.ENGLISH),
-        time = receiptTime.format(at),
+        time = if (entry.timeSet) receiptTime.format(at) else "",
         station = FuelTrends.station(entry.note),
         odoKm = entry.odometerKm,
         litres = entry.litres?.takeIf { it > 0 },

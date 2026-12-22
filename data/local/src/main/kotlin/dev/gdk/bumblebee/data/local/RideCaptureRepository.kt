@@ -256,6 +256,7 @@ class RideCaptureRepository(private val db: BumblebeeDb) {
                     source = FuelEventSource.RIDER.name,
                     isFullTank = isFullTank,
                     pricePerLitre = pricePerLitre(cost, litres),
+                    timeSet = true,
                 ),
             )
         } else {
@@ -289,6 +290,8 @@ class RideCaptureRepository(private val db: BumblebeeDb) {
         ts: Long,
         isFullTank: Boolean = true,
         outlierConfirmed: Boolean = false,
+        /** False keeps an old fill's "time not set" when the rider edits it but leaves the time alone. */
+        timeSet: Boolean = true,
     ) = serial {
         val existing = db.fuelDao().byId(id) ?: return@serial
         db.fuelDao().update(
@@ -302,6 +305,7 @@ class RideCaptureRepository(private val db: BumblebeeDb) {
                 isFullTank = isFullTank,
                 outlierConfirmed = outlierConfirmed,
                 pricePerLitre = pricePerLitre(cost, litres),
+                timeSet = timeSet,
                 source = if (existing.type == FuelEventType.REFUEL.name) {
                     FuelEventSource.RIDER.name
                 } else {
@@ -514,7 +518,7 @@ class RideCaptureRepository(private val db: BumblebeeDb) {
         val rides = db.rideDao().allNewestFirst()
             .filter { it.endTs != null && !it.isDemo }
             .map {
-                JourneyRide(it.id, it.startTs, it.endTs!!, it.odoStartKm, it.odoEndKm, it.mergedIntoId)
+                JourneyRide(it.id, it.startTs, it.endTs!!, it.odoStartKm, it.odoEndKm, it.mergedIntoId, km = it.distanceKm())
             }
         return JourneyDetector.detect(rides)
     }

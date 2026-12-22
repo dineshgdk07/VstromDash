@@ -45,6 +45,8 @@ import dev.gdk.bumblebee.data.local.asTicks
 import dev.gdk.bumblebee.ride.DemoRideSource
 import dev.gdk.bumblebee.bike.BikeProfile
 import dev.gdk.bumblebee.dev.AdvancedPrefs
+import dev.gdk.bumblebee.dev.CrashEntry
+import dev.gdk.bumblebee.dev.CrashLog
 import dev.gdk.bumblebee.dev.DevLog
 import dev.gdk.bumblebee.journey.NavSettings
 import dev.gdk.bumblebee.map.MapTiles
@@ -180,6 +182,8 @@ fun AdvancedScreen(onBack: () -> Unit) {
                 )
             }
         }
+
+        CrashLogSection(app, tick, onAsk = { confirm = it })
 
         SectionCard(header = { SectionLabel(text = "Data tools") }) {
             Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -445,6 +449,66 @@ private fun shareReport(context: Context, app: DashApp, prefs: AdvancedPrefs, co
         .putExtra(Intent.EXTRA_SUBJECT, "Bumblebee debug report")
         .putExtra(Intent.EXTRA_TEXT, text)
     context.startActivity(Intent.createChooser(send, "Share debug report"))
+}
+
+private val crashWhen = java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy · h:mm a")
+
+/** Crashes saved on the phone. Shown here, shared only when the rider taps Share. */
+@Composable
+private fun CrashLogSection(app: DashApp, tick: Int, onAsk: (Confirm) -> Unit) {
+    val context = LocalContext.current
+    var crashes by remember { mutableStateOf(emptyList<CrashEntry>()) }
+    var open by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(tick) { crashes = withContext(Dispatchers.IO) { app.crashLog.entries() } }
+    SectionCard(header = { SectionLabel(text = "Crash log", count = crashes.size) }) {
+        Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                if (crashes.isEmpty()) {
+                    "No crashes saved. If the app ever closes on an error, the details are kept here on your phone."
+                } else {
+                    "Kept on your phone only, last ${CrashLog.KEEP}. Tap one to read it. Each holds the error and the app and phone versions, no rides or places."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+            )
+            crashes.forEach { c ->
+                val at = java.time.Instant.ofEpochMilli(c.ts).atZone(java.time.ZoneId.systemDefault())
+                Tool(c.title, crashWhen.format(at)) { open = if (open == c.ts) null else c.ts }
+                if (open == c.ts) Mono(c.text.lineSequence().take(60).joinToString("\n"))
+            }
+            if (crashes.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChunkyButton(
+                        text = "Share",
+                        onClick = { shareCrashes(context, app) },
+                        compact = true,
+                    )
+                    ChunkyButton(
+                        text = "Clear",
+                        onClick = {
+                            onAsk(
+                                Confirm("Clear the crash log?", "Deletes ${crashes.size} saved crash report${plural(crashes.size)} from this phone.", "Clear") {
+                                    withContext(Dispatchers.IO) { app.crashLog.clear() }
+                                    "Crash log cleared."
+                                },
+                            )
+                        },
+                        style = ChunkyStyle.Outline,
+                        compact = true,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Plain text through the share sheet; the rider picks where it goes. */
+private fun shareCrashes(context: Context, app: DashApp) {
+    val send = Intent(Intent.ACTION_SEND)
+        .setType("text/plain")
+        .putExtra(Intent.EXTRA_SUBJECT, "Bumblebee crash log")
+        .putExtra(Intent.EXTRA_TEXT, app.crashLog.shareText())
+    context.startActivity(Intent.createChooser(send, "Share crash log"))
 }
 
 @Composable
