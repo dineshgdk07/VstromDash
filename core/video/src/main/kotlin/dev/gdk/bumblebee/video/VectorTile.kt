@@ -47,6 +47,27 @@ class VectorTile private constructor(val layers: List<Layer>) {
         }
 
         val isLine: Boolean get() = type == LINESTRING
+        val isPoint: Boolean get() = type == POINT
+
+        /** A point feature's points, as x, y pairs in tile units. */
+        fun points(): DoubleArray {
+            val out = ArrayList<Double>()
+            var x = 0
+            var y = 0
+            var i = 0
+            while (i < geometry.size) {
+                val cmd = geometry[i++]
+                if (cmd and 0x7 != MOVE_TO) break
+                repeat(cmd ushr 3) {
+                    if (i + 1 >= geometry.size) return out.toDoubleArray()
+                    x += zigzag(geometry[i++])
+                    y += zigzag(geometry[i++])
+                    out += x.toDouble()
+                    out += y.toDouble()
+                }
+            }
+            return out.toDoubleArray()
+        }
 
         /** Line strings as x, y pairs in tile units, each with at least two points. */
         fun lines(): List<DoubleArray> {
@@ -109,6 +130,7 @@ class VectorTile private constructor(val layers: List<Layer>) {
     }
 
     companion object {
+        const val POINT = 1
         const val LINESTRING = 2
         const val POLYGON = 3
         private const val MOVE_TO = 1
