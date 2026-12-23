@@ -32,7 +32,17 @@ data class BikeFrame(val position: Vec3, val forward: Vec3, val leanDeg: Double)
 data class PlaceMark(val lat: Double, val lng: Double, val name: String)
 
 /** A town pinned in 3D at [anchor], where the route passes it at [distanceM]. */
-data class PlaceLabel(val name: String, val distanceM: Double, val anchor: Vec3)
+/**
+ * A name pinned in 3D: a town the road passes ([kind] null), or a landmark near it, with a
+ * [detail] such as a peak's height.
+ */
+data class PlaceLabel(
+    val name: String,
+    val distanceM: Double,
+    val anchor: Vec3,
+    val kind: LandmarkKind? = null,
+    val detail: String? = null,
+)
 
 /** Everything about a ride the video needs, gathered by the app. */
 data class RideVideoInput(
@@ -60,6 +70,8 @@ data class RideVideoInput(
     val photos: List<RidePhoto> = emptyList(),
     /** The rider's soundtrack, analysed; null for a silent video. */
     val music: MusicTrack? = null,
+    /** Where this ride stands among the rider's others, for the closing card; see [ClosingRecords]. */
+    val records: List<String> = emptyList(),
 )
 
 /**
@@ -98,8 +110,10 @@ class RideVideoPlan private constructor(
     val ground: GroundMap?,
     /** Why the ground map was asked for but couldn't be had; null otherwise. */
     val groundNote: String?,
-    /** Towns pinned along the route; empty when labels are off. */
+    /** Towns and landmarks pinned along the route; empty when labels are off. */
     val labels: List<PlaceLabel>,
+    /** Trees in parks and woods near the route, or null when off or none. */
+    val trees: TreeLayer?,
     /** Every added photo and where it went, or why it couldn't. */
     val photoSpots: List<PhotoSpot>,
     /** Round distances and heights passed, for bursts; empty when off. */
@@ -383,6 +397,47 @@ class RideVideoPlan private constructor(
             return out.sortedBy { it.distanceM }
         }
 
+        /**
+         * Landmarks near the road, pinned where they stand: places of worship within 400 m, lakes
+         * within 2 km, peaks within 5 km. At most [MAX_LANDMARKS], spaced apart along the ride so
+         * they come one at a time, nearest to the road first.
+         */
+        fun landmarkLabels(map: GroundMap, path: RoutePath, land: Elevation, ex: Double): List<PlaceLabel> {
+            val found = ArrayList<Pair<Double, PlaceLabel>>()
+            for (m in map.landmarks) {
+                val reach = when (m.kind) { LandmarkKind.WORSHIP -> 400.0; LandmarkKind.LAKE -> 2_000.0; LandmarkKind.PEAK -> 5_000.0 }
+                var best = -1
+                var bestD = Double.MAX_VALUE
+                for (i in path.points.indices step 2) {
+                    val p = path.points[i]
+                    val dx = p.x - m.x
+                    val dy = p.y - m.y
+                    val d = dx * dx + dy * dy
+                    if (d < bestD) {
+                        bestD = d
+                        best = i
+                    }
+                }
+                if (best < 0 || kotlin.math.sqrt(bestD) > reach) continue
+                // Nothing named near the hidden start and end, which are often home.
+                val edge = max(1_000.0, path.length * 0.05)
+                if (path.along[best] < edge || path.along[best] > path.length - edge) continue
+                val anchor = Vec3(m.x, m.y, land.heightAt(m.x, m.y) * ex)
+                val detail = if (m.kind == LandmarkKind.PEAK) m.eleM?.let { String.format(java.util.Locale.ENGLISH, "%,d m", it) } else null
+                found += kotlin.math.sqrt(bestD) / reach to PlaceLabel(m.name, path.along[best], anchor, m.kind, detail)
+            }
+            val gap = max(1_500.0, path.length * 0.04)
+            val out = ArrayList<PlaceLabel>()
+            for ((_, l) in found.sortedBy { it.first }) {
+                if (out.size >= MAX_LANDMARKS) break
+                if (out.any { abs(it.distanceM - l.distanceM) < gap || it.name == l.name }) continue
+                out += l
+            }
+            return out.sortedBy { it.distanceM }
+        }
+
+        const val MAX_LANDMARKS = 12
+
         /** Shortest trimmed route worth a video. */
         const val MIN_ROUTE_M = 800.0
 
@@ -487,7 +542,8 @@ class RideVideoPlan private constructor(
                 val clock = s.ts?.let { CLOCK.format(Instant.ofEpochMilli(it).atZone(input.zone)) }
                 VideoMoment(MomentKind.PHOTO, d, s.photo.caption ?: clock ?: "On the way", "", s.photo.id)
             }
-            val candidates = Moments.candidates(samples, stops, refuels) + photoMoments
+            val riding = if (config.highlights) Highlights.find(path, alongD, alongTs, speeds) else emptyList()
+            val candidates = Moments.candidates(samples, stops, refuels) + photoMoments + riding
 
             val length = VideoLength.range((total) / 1000, candidates.size)
             val totalS = (config.lengthS ?: length.recommended).coerceIn(length.min, length.max).toDouble()
@@ -507,7 +563,7 @@ class RideVideoPlan private constructor(
                 timeAt = timeline::timeAt,
                 holds = timeline.moments.map { timeline.timeAt(it.distanceM) },
             )
-            val director = CameraDirector(path, land, ex, config.shape.aspect, CameraStyle.of(config))
+            val director = CameraDirector(path, land, ex, config.shape.aspect, CameraStyle.of(config)) { d -> Highlights.speedNear(alongD, speeds, d) }
             val chapters = if (config.chapters) {
                 Chapters.plan(
                     path.length,
@@ -542,7 +598,9 @@ class RideVideoPlan private constructor(
                 built?.note,
                 groundMap?.map,
                 groundMap?.note,
-                if (config.placeLabels) labels(input.places, path, land) else emptyList(),
+                (if (config.placeLabels) labels(input.places, path, land) else emptyList()) +
+                    (if (config.landmarks) groundMap?.map?.let { landmarkLabels(it, path, land, ex) }.orEmpty() else emptyList()),
+                if (config.trees) groundMap?.map?.let { Trees.scatter(it, path.points, built?.layer) } else null,
                 photoSpots,
                 milestones,
                 music,

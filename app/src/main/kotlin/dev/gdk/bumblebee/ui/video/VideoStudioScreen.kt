@@ -230,8 +230,23 @@ private fun Setup(ui: StudioUi, failed: String?, vm: VideoStudioViewModel) {
                 Toggle("Chapters: the climb, the twisties, after the break", config.chapters) { v -> vm.update { it.copy(chapters = v) } }
                 Toggle("From and to place names", config.places) { v -> vm.update { it.copy(places = v) } }
                 Toggle("Pause on highlights", config.moments) { v -> vm.update { it.copy(moments = v) } }
+                if (config.moments) {
+                    Toggle("Riding highlights: hardest corner, quickest pull-away, longest straight", config.highlights) { v -> vm.update { it.copy(highlights = v) } }
+                    ui.plan?.timeline?.moments
+                        ?.filter { it.kind == dev.gdk.bumblebee.video.MomentKind.CORNER || it.kind == dev.gdk.bumblebee.video.MomentKind.LAUNCH || it.kind == dev.gdk.bumblebee.video.MomentKind.STRAIGHT }
+                        ?.takeIf { it.isNotEmpty() && config.highlights }
+                        ?.let { found ->
+                            Text("This ride: " + found.joinToString("  ·  ") { "${it.title} ${it.value}" }, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        }
+                }
                 Toggle("Map reveal: redraw the route from above at the end", config.mapReveal) { v -> vm.update { it.copy(mapReveal = v) } }
                 Toggle("Stats card at the end", config.finishCard) { v -> vm.update { it.copy(finishCard = v) } }
+                if (config.finishCard) {
+                    Toggle("Records on the closing card", config.records) { v -> vm.update { it.copy(records = v) } }
+                    ui.plan?.input?.records?.takeIf { it.isNotEmpty() && config.records }?.let { lines ->
+                        Text("This ride: " + lines.joinToString("  ·  "), style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    }
+                }
                 Toggle("Ride tags: ride number, weather, sunrise or sunset", config.tags) { v -> vm.update { it.copy(tags = v) } }
                 ui.plan?.tagsLine?.let { Text("This ride: $it", style = MaterialTheme.typography.bodySmall, color = TextSecondary) }
                 ui.plan?.chapters?.takeIf { it.isNotEmpty() && config.chapters }?.let { chapters ->
@@ -282,6 +297,8 @@ private fun Setup(ui: StudioUi, failed: String?, vm: VideoStudioViewModel) {
                 Tune("Lean into turns", config.bank, 0.0..1.0, closer = "Level", further = "Banked") { v -> vm.update { it.copy(bank = v) } }
                 Toggle("A different shot for each highlight", config.momentShots) { v -> vm.update { it.copy(momentShots = v) } }
                 Toggle("Rise over hairpins", config.hairpinView) { v -> vm.update { it.copy(hairpinView = v) } }
+                Toggle("Low chase camera, closer to the road", config.lowCamera) { v -> vm.update { it.copy(lowCamera = v) } }
+                Toggle("Speed you can feel: wider view and blurred edges when fast", config.speedFeel) { v -> vm.update { it.copy(speedFeel = v) } }
                 val auto = config.exaggeration == null
                 Toggle("Automatic hill height", auto) { v -> vm.update { it.copy(exaggeration = if (v) null else plan?.exaggeration ?: 1.5) } }
                 if (!auto) {
@@ -321,9 +338,19 @@ private fun Setup(ui: StudioUi, failed: String?, vm: VideoStudioViewModel) {
                     }
                     text?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = TextSecondary) }
                 }
+                if (config.streets) {
+                    Toggle("Trees in parks and woods", config.trees) { v -> vm.update { it.copy(trees = v) } }
+                    ui.plan?.trees?.takeIf { config.trees }?.let { t ->
+                        Text("%,d trees near the route".format(Locale.ENGLISH, t.size), style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    }
+                    Toggle("Landmark names: temples, lakes, peaks", config.landmarks) { v -> vm.update { it.copy(landmarks = v) } }
+                    ui.plan?.labels?.filter { it.kind != null }?.takeIf { it.isNotEmpty() && config.landmarks }?.let { marks ->
+                        Text(marks.joinToString("  ·  ") { it.name }, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    }
+                }
                 Toggle("Sun shadows", config.shadows) { v -> vm.update { it.copy(shadows = v) } }
                 Toggle("Town names along the way", config.placeLabels) { v -> vm.update { it.copy(placeLabels = v) } }
-                ui.plan?.labels?.takeIf { it.isNotEmpty() && config.placeLabels }?.let { labels ->
+                ui.plan?.labels?.filter { it.kind == null }?.takeIf { it.isNotEmpty() && config.placeLabels }?.let { labels ->
                     Text(labels.joinToString("  ·  ") { it.name }, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                 }
             }
