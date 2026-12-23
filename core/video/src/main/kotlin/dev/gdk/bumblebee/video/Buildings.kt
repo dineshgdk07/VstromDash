@@ -34,15 +34,24 @@ fun interface BuildingSource {
 /**
  * One building, in the plan's local metres: its outline counter-clockwise ([xs], [ys]), its
  * [heightM] (from the data when [measured], otherwise a steady estimate) and a 0..1 [seed] for its
- * paint, the same in every video.
+ * paint, the same in every video. [satellite] marks a height measured from satellite images
+ * rather than mapped.
  */
-class BuildingFootprint(val xs: DoubleArray, val ys: DoubleArray, val heightM: Double, val measured: Boolean, val seed: Float) {
+class BuildingFootprint(
+    val xs: DoubleArray,
+    val ys: DoubleArray,
+    val heightM: Double,
+    val measured: Boolean,
+    val seed: Float,
+    val satellite: Boolean = false,
+) {
     val area: Double get() = abs(signedArea(xs, ys))
 }
 
 /** The buildings along a route and the sources they came from. */
 class BuildingLayer(val footprints: List<BuildingFootprint>, val sources: Set<BuildingData>) {
-    val credit: String get() = "Buildings © OpenStreetMap contributors" + sources.sortedBy { it.ordinal }.joinToString("") { " · " + it.credit }
+    val credit: String get() = "Buildings © OpenStreetMap contributors" + sources.sortedBy { it.ordinal }.joinToString("") { " · " + it.credit } +
+        if (footprints.any { it.satellite }) " · " + OpenBuildings.CREDIT else ""
     val estimatedShare: Double get() = if (footprints.isEmpty()) 0.0 else footprints.count { !it.measured }.toDouble() / footprints.size
 }
 
@@ -73,7 +82,29 @@ object Buildings {
     /** Layer names that hold building footprints: OpenMapTiles' and Overture's. */
     fun isBuildingLayer(name: String) = name == "building" || name == "buildings"
 
-    fun loader(source: BuildingSource) = BuildingLoader { route, frame, cap -> load(route, frame, source, cap) }
+    fun loader(source: BuildingSource, heights: HeightSource? = null) = BuildingLoader { route, frame, cap ->
+        val r = load(route, frame, source, cap)
+        val layer = r.layer
+        if (heights == null || layer == null) r else BuildingResult(withHeights(layer, frame, heights), r.note, r.tilesAsked, r.tilesFailed)
+    }
+
+    /**
+     * The layer with satellite-measured heights where the map gave none; buildings the
+     * measurements don't cover keep their estimate.
+     */
+    fun withHeights(layer: BuildingLayer, frame: LocalFrame, source: HeightSource): BuildingLayer {
+        val todo = layer.footprints.indices.filter { !layer.footprints[it].measured }
+        if (todo.isEmpty()) return layer
+        val h = runCatching { OpenBuildings.heights(todo.map { layer.footprints[it] }, frame, source) }.getOrNull() ?: return layer
+        val out = layer.footprints.toMutableList()
+        for ((k, i) in todo.withIndex()) {
+            val v = h[k]
+            if (v.isNaN()) continue
+            val fp = out[i]
+            out[i] = BuildingFootprint(fp.xs, fp.ys, v + 0.3, true, fp.seed, satellite = true)
+        }
+        return BuildingLayer(out, layer.sources)
+    }
 
     fun load(route: List<Vec3>, frame: LocalFrame, source: BuildingSource, cap: Int = EXPORT_CAP): BuildingResult {
         if (route.size < 2) return BuildingResult(null, NOTE_NONE)
