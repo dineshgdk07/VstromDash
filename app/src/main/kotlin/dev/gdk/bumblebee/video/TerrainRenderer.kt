@@ -1096,6 +1096,29 @@ class TerrainRenderer(
             vec3 toSrgb(vec3 c) { return pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)); }
         """
 
+        /** Shadow lookup shared by the lit shaders: 1 in sunlight, down to 0 in shadow. */
+        const val SHADOW = """
+            uniform highp sampler2DShadow uShadowMap;
+            uniform mat4 uLightVP;
+            uniform vec3 uShadowOrigin;
+            uniform float uShadowOn;
+            float sunLit(vec3 world, vec3 n) {
+                if (uShadowOn < 0.5) return 1.0;
+                vec4 p = uLightVP * vec4(world - uShadowOrigin, 1.0);
+                vec3 s = p.xyz / p.w * 0.5 + 0.5;
+                if (s.x <= 0.0 || s.y <= 0.0 || s.x >= 1.0 || s.y >= 1.0 || s.z >= 1.0) return 1.0;
+                float bias = 0.0002 + 0.0006 * (1.0 - clamp(dot(n, uLight), 0.0, 1.0));
+                float texel = 1.0 / 2048.0;
+                float sum = 0.0;
+                for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) {
+                    sum += texture(uShadowMap, vec3(s.xy + vec2(float(i), float(j)) * texel, s.z - bias));
+                }
+                vec2 e = min(s.xy, 1.0 - s.xy);
+                float fade = clamp(min(e.x, e.y) * 10.0, 0.0, 1.0);
+                return mix(1.0, 0.25 + 0.75 * sum / 9.0, fade);
+            }
+        """
+
         // A triangle covering the screen, from gl_VertexID, with uv 0..1.
         const val SKY_VS = """#version 300 es
             out vec2 vUv;
@@ -1234,29 +1257,6 @@ class TerrainRenderer(
         const val GROUND_M_PER_PX = 4.0
         const val GROUND_MAX_PX = 2048
         const val SHADOW_PX = 2048
-
-        /** Shadow lookup shared by the lit shaders: 1 in sunlight, down to 0 in shadow. */
-        const val SHADOW = """
-            uniform highp sampler2DShadow uShadowMap;
-            uniform mat4 uLightVP;
-            uniform vec3 uShadowOrigin;
-            uniform float uShadowOn;
-            float sunLit(vec3 world, vec3 n) {
-                if (uShadowOn < 0.5) return 1.0;
-                vec4 p = uLightVP * vec4(world - uShadowOrigin, 1.0);
-                vec3 s = p.xyz / p.w * 0.5 + 0.5;
-                if (s.x <= 0.0 || s.y <= 0.0 || s.x >= 1.0 || s.y >= 1.0 || s.z >= 1.0) return 1.0;
-                float bias = 0.0002 + 0.0006 * (1.0 - clamp(dot(n, uLight), 0.0, 1.0));
-                float texel = 1.0 / 2048.0;
-                float sum = 0.0;
-                for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) {
-                    sum += texture(uShadowMap, vec3(s.xy + vec2(float(i), float(j)) * texel, s.z - bias));
-                }
-                vec2 e = min(s.xy, 1.0 - s.xy);
-                float fade = clamp(min(e.x, e.y) * 10.0, 0.0, 1.0);
-                return mix(1.0, 0.25 + 0.75 * sum / 9.0, fade);
-            }
-        """
 
         const val DEPTH_VS = """#version 300 es
             layout(location = 0) in vec3 aPos;
