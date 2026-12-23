@@ -82,16 +82,31 @@ class VideoExportService : Service() {
             wake = runCatching {
                 getSystemService(PowerManager::class.java)?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "bumblebee:video")?.apply { acquire(30 * 60_000L) }
             }.getOrNull()
-            step(rideId, if (config.buildings) "Fetching terrain and buildings" else "Fetching terrain", null)
+            step(
+                rideId,
+                when {
+                    config.buildings && config.streets -> "Fetching terrain, buildings and map"
+                    config.buildings -> "Fetching terrain and buildings"
+                    config.streets -> "Fetching terrain and map"
+                    else -> "Fetching terrain"
+                },
+                null,
+            )
             val tiles = DemTiles(app)
             val plan = withContext(Dispatchers.IO) {
                 val input = RideVideoSource.load(app, rideId) ?: error("This ride has no GPS track to fly over.")
-                RideVideoPlan.build(input, config, tiles::tile, MapTileSource(app)::tile, Buildings.loader(BuildingTiles(app)))
+                val buildingTiles = BuildingTiles(app)
+                RideVideoPlan.build(
+                    input, config, tiles::tile, MapTileSource(app)::tile,
+                    buildingLoader = Buildings.loader(buildingTiles, OpenBuildingsTiles(app)),
+                    groundLoader = Ground.loader(BuildingSource { buildingTiles.mapTiles(it) }),
+                )
                     ?: error("The ride is too short for a video once the start and end are hidden.")
             }
-            DevLog.d("video", "plan ${"%.1f".format(plan.routeKm)} km, ${plan.totalS.toInt()} s, ${plan.timeline.moments.size} moments, flat=${plan.flat}, exag=${"%.2f".format(plan.exaggeration)}, buildings=${plan.buildings?.footprints?.size ?: plan.buildingNote ?: "off"}")
+            DevLog.d("video", "plan ${"%.1f".format(plan.routeKm)} km, ${plan.totalS.toInt()} s, ${plan.timeline.moments.size} moments, flat=${plan.flat}, exag=${"%.2f".format(plan.exaggeration)}, buildings=${plan.buildings?.footprints?.size ?: plan.buildingNote ?: "off"}, roads=${plan.ground?.roads?.size ?: plan.groundNote ?: "off"}")
             if (plan.flat) step(rideId, "No terrain data (offline?): rendering flat", null)
             plan.buildingNote?.let { step(rideId, it, null) }
+            plan.groundNote?.let { step(rideId, it, null) }
             val look = VideoLook(plan.sun, Accent.color.toArgb())
             val started = System.currentTimeMillis()
             val assets = withContext(Dispatchers.IO) { RideVideoSource.assets(app, plan, rideId) }

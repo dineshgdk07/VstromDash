@@ -82,6 +82,10 @@ data class VideoConfig(
      * had for an area, the video shows terrain only.
      */
     val buildings: Boolean = false,
+    /** Roads, rivers, lakes, parks and built-up areas from open map data, drawn on the ground. */
+    val streets: Boolean = false,
+    /** The sun casts shadows from buildings and hills. */
+    val shadows: Boolean = true,
     /** Towns along the route, pinned in 3D as they come into view. */
     val placeLabels: Boolean = true,
     val vignette: Boolean = true,
@@ -141,7 +145,7 @@ data class VideoConfig(
         }
         // Music is the rider's own, not part of a look; buildings are a choice of map data.
         return base.copy(
-            preset = p, shape = shape, lengthS = lengthS, title = title, buildings = buildings,
+            preset = p, shape = shape, lengthS = lengthS, title = title, buildings = buildings, streets = streets,
             music = music, musicVolume = musicVolume, musicStartS = musicStartS, musicFadeS = musicFadeS, beatSync = beatSync,
         )
     }
@@ -181,6 +185,8 @@ data class VideoConfig(
         "clouds" to clouds,
         "water" to water,
         "buildings" to buildings,
+        "streets" to streets,
+        "shadows" to shadows,
         "placeLabels" to placeLabels,
         "vignette" to vignette,
         "grain" to grain,
@@ -238,6 +244,8 @@ data class VideoConfig(
                 clouds = n("clouds", d.clouds),
                 water = b("water", d.water),
                 buildings = b("buildings", d.buildings),
+                streets = b("streets", d.streets),
+                shadows = b("shadows", d.shadows),
                 placeLabels = b("placeLabels", d.placeLabels),
                 vignette = b("vignette", d.vignette),
                 grain = b("grain", d.grain),

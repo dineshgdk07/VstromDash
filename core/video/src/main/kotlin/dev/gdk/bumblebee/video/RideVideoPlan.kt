@@ -94,6 +94,10 @@ class RideVideoPlan private constructor(
     val buildings: BuildingLayer?,
     /** Why buildings were asked for but the video shows terrain only; null otherwise. */
     val buildingNote: String?,
+    /** Roads and areas on the ground, or null when they're off or none could be had. */
+    val ground: GroundMap?,
+    /** Why the ground map was asked for but couldn't be had; null otherwise. */
+    val groundNote: String?,
     /** Towns pinned along the route; empty when labels are off. */
     val labels: List<PlaceLabel>,
     /** Every added photo and where it went, or why it couldn't. */
@@ -398,6 +402,8 @@ class RideVideoPlan private constructor(
             buildingLoader: BuildingLoader? = null,
             /** Most buildings to keep: fewer for the live preview than for an export. */
             buildingCap: Int = Buildings.EXPORT_CAP,
+            /** Roads and areas for the ground, used when [VideoConfig.streets] is on; null for none. */
+            groundLoader: GroundLoader? = null,
         ): RideVideoPlan? {
             val fixes = input.track.filter { (it.accuracyM ?: 0f) <= 50f }
             if (fixes.size < 2) return null
@@ -522,11 +528,20 @@ class RideVideoPlan private constructor(
             } else {
                 runCatching { buildingLoader.load(path.points, land.frame, buildingCap) }.getOrElse { BuildingResult(null, Buildings.NOTE_OFFLINE) }
             }
+            val groundMap = if (!config.streets) {
+                null
+            } else if (groundLoader == null) {
+                GroundResult(null, Ground.NOTE_OFFLINE)
+            } else {
+                runCatching { groundLoader.load(path.points, land.frame, routeBounds) }.getOrElse { GroundResult(null, Ground.NOTE_OFFLINE) }
+            }
             return RideVideoPlan(
                 input, config, land, ex, path, timeline, director, sun, length, flat, chapters,
                 if (config.water && !flat) WaterLayer(land, mapTile).takeIf { it.any } else null,
                 built?.layer,
                 built?.note,
+                groundMap?.map,
+                groundMap?.note,
                 if (config.placeLabels) labels(input.places, path, land) else emptyList(),
                 photoSpots,
                 milestones,

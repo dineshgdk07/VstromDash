@@ -37,6 +37,22 @@ class BuildingTiles(context: Context, private val maxBytes: Long = 150L * 1024 *
         }
     }
 
+    /**
+     * OpenFreeMap's OpenStreetMap tiles alone, for the map drawn on the ground (roads, water,
+     * parks); Overture's archive has buildings only. Shares the disk cache with building tiles.
+     */
+    fun mapTiles(tiles: List<TileId>): List<TileFetch> {
+        if (tiles.isEmpty()) return emptyList()
+        val pool = Executors.newFixedThreadPool(PARALLEL)
+        try {
+            val jobs = tiles.map { t -> pool.submit(Callable { openFreeMap.tile(t) }) }
+            return jobs.map { runCatching { it.get(60, TimeUnit.SECONDS) }.getOrDefault(TileFetch.Failed) }
+        } finally {
+            pool.shutdownNow()
+            runCatching { trim() }
+        }
+    }
+
     private fun one(t: TileId): TileFetch {
         val o = overture.tile(t)
         if (o !is TileFetch.Failed) return o
@@ -256,7 +272,7 @@ class BuildingTiles(context: Context, private val maxBytes: Long = 150L * 1024 *
         }
     }
 
-    private companion object {
+    internal companion object {
         const val PARALLEL = 4
         const val MAX_FAILURES = 4
         const val BASE = "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com"

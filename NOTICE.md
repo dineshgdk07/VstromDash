@@ -45,6 +45,17 @@ Microsoft and Google Open Buildings), read from Overture's public PMTiles archiv
 ODbL) where Overture can't serve a tile. Both are fetched at export time, without a key, and
 cached on the phone. Videos with buildings credit them on the closing card.
 
+Building heights in ride videos, where the map has none, are read from
+[Google Open Buildings 2.5D Temporal](https://sites.research.google/gr/open-buildings/temporal/)
+(© Google, CC BY 4.0), from Google's public storage bucket by range requests, without a key.
+Videos that use them credit "Heights: Google Open Buildings 2.5D (CC BY 4.0)" on the closing card.
+
+Roads, rivers, lakes, parks and built-up areas drawn on the ground in ride videos, when
+switched on, come from [OpenFreeMap](https://openfreemap.org) vector tiles (© OpenMapTiles,
+© OpenStreetMap contributors, ODbL), fetched without a key and cached on the phone. Videos that
+show them credit "Map © OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors" on the
+closing card.
+
 ## Fonts (`app/src/main/res/font`)
 
 | Font | Licence | Source |

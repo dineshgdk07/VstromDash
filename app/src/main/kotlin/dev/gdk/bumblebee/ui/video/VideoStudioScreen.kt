@@ -302,12 +302,26 @@ private fun Setup(ui: StudioUi, failed: String?, vm: VideoStudioViewModel) {
                 if (config.buildings && ui.plan != null) {
                     val found = ui.plan.buildings
                     val text = when {
-                        found != null -> "%,d buildings along the route".format(Locale.ENGLISH, found.footprints.size) +
-                            if (found.estimatedShare > 0.5) ". Most heights are estimated." else "."
+                        found != null -> "%,d buildings along the route".format(Locale.ENGLISH, found.footprints.size) + when {
+                            found.estimatedShare > 0.5 -> ". Most heights are estimated."
+                            found.footprints.any { it.satellite } -> ". Heights measured from satellite images."
+                            else -> "."
+                        }
                         else -> ui.plan.buildingNote
                     }
                     text?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = TextSecondary) }
                 }
+                Toggle("Roads, water and parks", config.streets) { v -> vm.update { it.copy(streets = v) } }
+                if (config.streets && ui.plan != null) {
+                    val g = ui.plan.ground
+                    val text = when {
+                        g != null && g.roads.isNotEmpty() -> "%,d road pieces drawn on the ground.".format(Locale.ENGLISH, g.roads.size)
+                        g != null -> "No roads in the map data here; water and parks are still drawn."
+                        else -> ui.plan.groundNote
+                    }
+                    text?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = TextSecondary) }
+                }
+                Toggle("Sun shadows", config.shadows) { v -> vm.update { it.copy(shadows = v) } }
                 Toggle("Town names along the way", config.placeLabels) { v -> vm.update { it.copy(placeLabels = v) } }
                 ui.plan?.labels?.takeIf { it.isNotEmpty() && config.placeLabels }?.let { labels ->
                     Text(labels.joinToString("  ·  ") { it.name }, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
