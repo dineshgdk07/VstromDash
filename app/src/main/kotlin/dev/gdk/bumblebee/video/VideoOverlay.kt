@@ -587,10 +587,15 @@ class VideoOverlay(
             label(countUp(v, ((shown - 0.25 - i * 0.12) / 1.1).coerceIn(0.0, 1.0)), x, yy, 120 * u, Color.WHITE, a, fonts.display)
             label(l, x + 4 * u, yy + 44 * u, 26 * u, accent, a, fonts.labelBold, tracking = 0.1f)
         }
-        label("BUMBLEBEE", left, height - 92 * u, 26 * u, Color.WHITE, a * 0.7f, fonts.labelBold, tracking = 0.25f)
-        label(Terrarium.ATTRIBUTION + if (plan.water != null) "  ·  Water © OpenStreetMap contributors" else "", left, height - 54 * u, 18 * u, Color.WHITE, a * 0.45f, fonts.label)
-        plan.buildings?.let { b ->
-            label(b.credit, left, height - 30 * u, fitSize(b.credit, fonts.label, 18 * u, width - left * 2), Color.WHITE, a * 0.45f, fonts.label)
+        val credits = listOfNotNull(
+            Terrarium.ATTRIBUTION + if (plan.water != null && plan.ground == null) "  ·  Water © OpenStreetMap contributors" else "",
+            plan.ground?.credit,
+            plan.buildings?.credit,
+        )
+        label("BUMBLEBEE", left, height - (68 + 24 * credits.size) * u, 26 * u, Color.WHITE, a * 0.7f, fonts.labelBold, tracking = 0.25f)
+        credits.forEachIndexed { i, c ->
+            val yy = height - (30 + 24 * (credits.size - 1 - i)) * u
+            label(c, left, yy, fitSize(c, fonts.label, 18 * u, width - left * 2), Color.WHITE, a * 0.45f, fonts.label)
         }
     }
 

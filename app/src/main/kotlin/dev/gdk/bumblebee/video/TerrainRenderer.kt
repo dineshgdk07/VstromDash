@@ -6,6 +6,7 @@ import android.opengl.GLUtils
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
@@ -42,6 +43,23 @@ class TerrainRenderer(
     /** Uploaded in init when the plan has buildings. */
     private var buildings: BuildingBuffers? = null
 
+    private class RoadBuffers(val vbo: Int, val ibo: Int, val count: Int)
+
+    /** Uploaded in init when the plan has a ground map. */
+    private var roads: RoadBuffers? = null
+
+    /** The ground map's areas as an image over [groundArea], or 0; set in init. */
+    private var groundTex: Int = 0
+    private var groundArea = FloatArray(4)
+
+    private class ShadowMap(val fbo: Int, val tex: Int)
+
+    /** Made in init when shadows are on. */
+    private var shadow: ShadowMap? = null
+    private val lightVP = FloatArray(16)
+    private var shadowOrigin = Vec3(0.0, 0.0, 0.0)
+    private var shadowOn = false
+
     private val fbo: Int
     private val resolveFbo: Int
     private val resolveTex: Int
@@ -64,6 +82,11 @@ class TerrainRenderer(
         upload(base)
         land.detail?.let { upload(TerrainMesh.build(it, ex, surface = land, water = water)) }
         buildings = plan.buildings?.let { uploadBuildings(BuildingMesh.build(it, land, ex)) }
+        plan.ground?.let { g ->
+            roads = uploadRoads(RoadMesh.build(g, land, ex))
+            groundTex = uploadGround(g, land.detail ?: land.base)
+        }
+        if (cfg.shadows) shadow = makeShadowMap()
 
         val ids = IntArray(2)
         GLES30.glGenRenderbuffers(2, ids, 0)
@@ -126,6 +149,7 @@ class TerrainRenderer(
         val pose = plan.camera(t)
         val dist = (pose.target - pose.eye).length
         val vm = ViewMath(pose, width.toDouble() / height, near = max(2.0, dist * 0.004), far = fogDist * 4)
+        drawShadowMap(pose.target, dist, buildingGrow(vm))
 
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbo)
         GLES30.glViewport(0, 0, width, height)
@@ -135,6 +159,7 @@ class TerrainRenderer(
 
         drawSky(vm)
         drawTerrain(vm)
+        drawRoads(vm)
         drawBuildings(vm)
         drawClouds(vm)
         val (upTo, fade) = trailAt(cue)
@@ -266,6 +291,8 @@ class TerrainRenderer(
         GLES30.glUniform3fv(p.loc("uStopC"), stops.size, stops.flatMap { it.second.floats().toList() }.toFloatArray(), 0)
         GLES30.glUniform3fv(p.loc("uRock"), 1, look.rock.floats(), 0)
         GLES30.glUniform3fv(p.loc("uWater"), 1, look.water.floats(), 0)
+        groundUniforms(p)
+        shadowUniforms(p)
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glDepthFunc(GLES30.GL_LESS)
         for (m in meshes) {
@@ -306,13 +333,12 @@ class TerrainRenderer(
      */
     private fun drawBuildings(vm: ViewMath) {
         val m = buildings ?: return
-        val above = vm.eye.z - plan.land.heightAt(vm.eye.x, vm.eye.y) * plan.exaggeration
-        val grow = 1.0 - ((above - BUILDINGS_FULL_M) / (BUILDINGS_GONE_M - BUILDINGS_FULL_M)).coerceIn(0.0, 1.0)
-        if (grow <= 0.01) return
-        val g = (grow * grow * (3 - 2 * grow)).toFloat()
+        val g = buildingGrow(vm)
+        if (g <= 0.01f) return
         val p = buildingProg
         p.use()
         lookUniforms(p)
+        shadowUniforms(p)
         GLES30.glUniformMatrix4fv(p.loc("uViewProj"), 1, false, vm.viewProj, 0)
         GLES30.glUniform3f(p.loc("uEye"), vm.eye.x.toFloat(), vm.eye.y.toFloat(), vm.eye.z.toFloat())
         GLES30.glUniform1f(p.loc("uFogDist"), fogDist.toFloat())
@@ -331,6 +357,194 @@ class TerrainRenderer(
         GLES30.glDrawElements(GLES30.GL_TRIANGLES, m.count, GLES30.GL_UNSIGNED_INT, 0)
         GLES30.glDisableVertexAttribArray(1)
         GLES30.glDisableVertexAttribArray(2)
+    }
+
+    /** How far buildings have risen, 0..1: whole near the ground, sunk away high above it. */
+    private fun buildingGrow(vm: ViewMath): Float {
+        if (buildings == null) return 0f
+        val above = vm.eye.z - plan.land.heightAt(vm.eye.x, vm.eye.y) * plan.exaggeration
+        val grow = 1.0 - ((above - BUILDINGS_FULL_M) / (BUILDINGS_GONE_M - BUILDINGS_FULL_M)).coerceIn(0.0, 1.0)
+        return (grow * grow * (3 - 2 * grow)).toFloat()
+    }
+
+    private fun uploadRoads(mesh: RoadMesh): RoadBuffers? {
+        if (mesh.indices.isEmpty()) return null
+        val b = IntArray(2)
+        GLES30.glGenBuffers(2, b, 0)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, b[0])
+        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, mesh.vertices.size * 4, floatBuffer(mesh.vertices), GLES30.GL_STATIC_DRAW)
+        GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, b[1])
+        val ib = ByteBuffer.allocateDirect(mesh.indices.size * 4).order(ByteOrder.nativeOrder()).asIntBuffer()
+        ib.put(mesh.indices).position(0)
+        GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, mesh.indices.size * 4, ib, GLES30.GL_STATIC_DRAW)
+        return RoadBuffers(b[0], b[1], mesh.indices.size)
+    }
+
+    /** Paints the ground map's areas into a mipmapped image covering [grid]. */
+    private fun uploadGround(g: GroundMap, grid: ElevationGrid): Int {
+        val size = ceil(max(grid.width, grid.height) / GROUND_M_PER_PX).toInt().coerceIn(256, GROUND_MAX_PX)
+        val px = Ground.raster(g, grid.x0, grid.y0, grid.width, grid.height, size)
+        groundArea = floatArrayOf(grid.x0.toFloat(), grid.y0.toFloat(), grid.width.toFloat(), grid.height.toFloat())
+        val t = IntArray(1)
+        GLES30.glGenTextures(1, t, 0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, t[0])
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
+        GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, size, size, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, ByteBuffer.allocateDirect(px.size).put(px).position(0))
+        GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR_MIPMAP_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+        return t[0]
+    }
+
+    private fun groundUniforms(p: Program) {
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, groundTex)
+        GLES30.glUniform1i(p.loc("uGround"), 1)
+        GLES30.glUniform1f(p.loc("uGroundOn"), if (groundTex != 0) 1f else 0f)
+        GLES30.glUniform4fv(p.loc("uGroundArea"), 1, groundArea, 0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+    }
+
+    private fun makeShadowMap(): ShadowMap {
+        val t = IntArray(1)
+        GLES30.glGenTextures(1, t, 0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, t[0])
+        GLES30.glTexStorage2D(GLES30.GL_TEXTURE_2D, 1, GLES30.GL_DEPTH_COMPONENT24, SHADOW_PX, SHADOW_PX)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_COMPARE_MODE, GLES30.GL_COMPARE_REF_TO_TEXTURE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_COMPARE_FUNC, GLES30.GL_LEQUAL)
+        val f = IntArray(1)
+        GLES30.glGenFramebuffers(1, f, 0)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, f[0])
+        GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_DEPTH_ATTACHMENT, GLES30.GL_TEXTURE_2D, t[0], 0)
+        GLES30.glDrawBuffers(1, intArrayOf(GLES30.GL_NONE), 0)
+        GLES30.glReadBuffer(GLES30.GL_NONE)
+        check(GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) == GLES30.GL_FRAMEBUFFER_COMPLETE) { "Shadow framebuffer incomplete" }
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        return ShadowMap(f[0], t[0])
+    }
+
+    /**
+     * The sun's view of the ground and buildings around [center], as depth, for this frame's
+     * shadows. The box follows the camera and grows with its distance, so near shadows stay sharp.
+     * Off when the sun is low or down, where shadows would only smear.
+     */
+    private fun drawShadowMap(center: Vec3, dist: Double, grow: Float) {
+        val sm = shadow
+        val l = look.lightDir
+        shadowOn = sm != null && l.z > 0.12 && look.nightness < 0.5
+        if (!shadowOn || sm == null) return
+        val half = (dist * 1.4).coerceIn(300.0, 6_000.0)
+        val relief = (hMax - hMin) * plan.exaggeration + 300.0
+        val back = half + relief
+        shadowOrigin = center
+        val light = l.normalized()
+        val eye = light * back
+        val fwd = light * -1.0
+        val ref = if (abs(fwd.z) > 0.95) Vec3(1.0, 0.0, 0.0) else Vec3(0.0, 0.0, 1.0)
+        val right = fwd.cross(ref).normalized()
+        val up = right.cross(fwd).normalized()
+        val view = floatArrayOf(
+            right.x.toFloat(), up.x.toFloat(), -fwd.x.toFloat(), 0f,
+            right.y.toFloat(), up.y.toFloat(), -fwd.y.toFloat(), 0f,
+            right.z.toFloat(), up.z.toFloat(), -fwd.z.toFloat(), 0f,
+            (-right.dot(eye)).toFloat(), (-up.dot(eye)).toFloat(), fwd.dot(eye).toFloat(), 1f,
+        )
+        val near = 1.0
+        val far = back * 2 + relief
+        val proj = FloatArray(16)
+        android.opengl.Matrix.orthoM(proj, 0, (-half).toFloat(), half.toFloat(), (-half).toFloat(), half.toFloat(), near.toFloat(), far.toFloat())
+        android.opengl.Matrix.multiplyMM(lightVP, 0, proj, 0, view, 0)
+
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, sm.fbo)
+        GLES30.glViewport(0, 0, SHADOW_PX, SHADOW_PX)
+        GLES30.glClear(GLES30.GL_DEPTH_BUFFER_BIT)
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+        GLES30.glDepthFunc(GLES30.GL_LESS)
+        GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL)
+        GLES30.glPolygonOffset(2f, 4f)
+        val p = depthProg
+        p.use()
+        GLES30.glUniformMatrix4fv(p.loc("uLightVP"), 1, false, lightVP, 0)
+        GLES30.glUniform3f(p.loc("uOrigin"), center.x.toFloat(), center.y.toFloat(), center.z.toFloat())
+        GLES30.glUniform1f(p.loc("uGrow"), 1f)
+        // Terrain: positions only; the lift attribute stays at zero.
+        GLES30.glDisableVertexAttribArray(2)
+        GLES30.glVertexAttrib4f(2, 0f, 0f, 0f, 0f)
+        for (m in meshes) {
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, m.vbo)
+            GLES30.glEnableVertexAttribArray(0)
+            GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 12, 0)
+            GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, m.ibo)
+            GLES30.glDrawElements(GLES30.GL_TRIANGLES, m.count, GLES30.GL_UNSIGNED_INT, 0)
+        }
+        val b = buildings
+        if (b != null && grow > 0.01f) {
+            GLES30.glUniform1f(p.loc("uGrow"), grow)
+            val stride = BuildingMesh.FLOATS * 4
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, b.vbo)
+            GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, stride, 0)
+            GLES30.glEnableVertexAttribArray(2)
+            GLES30.glVertexAttribPointer(2, 3, GLES30.GL_FLOAT, false, stride, 20)
+            GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, b.ibo)
+            GLES30.glDrawElements(GLES30.GL_TRIANGLES, b.count, GLES30.GL_UNSIGNED_INT, 0)
+            GLES30.glDisableVertexAttribArray(2)
+        }
+        GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+    }
+
+    private fun shadowUniforms(p: Program) {
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, shadow?.tex ?: 0)
+        GLES30.glUniform1i(p.loc("uShadowMap"), 2)
+        GLES30.glUniform1f(p.loc("uShadowOn"), if (shadowOn) 1f else 0f)
+        GLES30.glUniformMatrix4fv(p.loc("uLightVP"), 1, false, lightVP, 0)
+        GLES30.glUniform3f(p.loc("uShadowOrigin"), shadowOrigin.x.toFloat(), shadowOrigin.y.toFloat(), shadowOrigin.z.toFloat())
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+    }
+
+    private val depthProg = Program(DEPTH_VS, DEPTH_FS)
+    private val roadProg = Program(ROAD_VS, ROAD_FS)
+
+    /**
+     * Roads as strips just above the ground, drawn after it without writing depth so buildings
+     * still sit in front of them. Far roads fade out before they turn to shimmering threads.
+     */
+    private fun drawRoads(vm: ViewMath) {
+        val m = roads ?: return
+        val p = roadProg
+        p.use()
+        lookUniforms(p)
+        shadowUniforms(p)
+        GLES30.glUniformMatrix4fv(p.loc("uViewProj"), 1, false, vm.viewProj, 0)
+        GLES30.glUniform3f(p.loc("uEye"), vm.eye.x.toFloat(), vm.eye.y.toFloat(), vm.eye.z.toFloat())
+        GLES30.glUniform1f(p.loc("uFogDist"), fogDist.toFloat())
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+        GLES30.glDepthFunc(GLES30.GL_LEQUAL)
+        GLES30.glDepthMask(false)
+        GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL)
+        GLES30.glPolygonOffset(-2f, -8f)
+        GLES30.glEnable(GLES30.GL_BLEND)
+        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+        val stride = RoadMesh.FLOATS * 4
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, m.vbo)
+        GLES30.glEnableVertexAttribArray(0)
+        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, stride, 0)
+        GLES30.glEnableVertexAttribArray(1)
+        GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, stride, 12)
+        GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, m.ibo)
+        GLES30.glDrawElements(GLES30.GL_TRIANGLES, m.count, GLES30.GL_UNSIGNED_INT, 0)
+        GLES30.glDisableVertexAttribArray(1)
+        GLES30.glDisable(GLES30.GL_BLEND)
+        GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL)
+        GLES30.glDepthMask(true)
+        GLES30.glDepthFunc(GLES30.GL_LESS)
     }
 
     /**
@@ -766,6 +980,14 @@ class TerrainRenderer(
         meshes.forEach { GLES30.glDeleteBuffers(4, intArrayOf(it.vbo, it.nbo, it.wbo, it.ibo), 0) }
         buildings?.let { GLES30.glDeleteBuffers(2, intArrayOf(it.vbo, it.ibo), 0) }
         buildingProg.release()
+        roads?.let { GLES30.glDeleteBuffers(2, intArrayOf(it.vbo, it.ibo), 0) }
+        if (groundTex != 0) GLES30.glDeleteTextures(1, intArrayOf(groundTex), 0)
+        shadow?.let {
+            GLES30.glDeleteFramebuffers(1, intArrayOf(it.fbo), 0)
+            GLES30.glDeleteTextures(1, intArrayOf(it.tex), 0)
+        }
+        depthProg.release()
+        roadProg.release()
         GLES30.glDeleteBuffers(1, intArrayOf(cloudVbo), 0)
         cloudProg.release()
         bikeMesh?.let { GLES30.glDeleteBuffers(4, intArrayOf(it.vbo, it.nbo, it.mbo, it.shadow), 0) }
@@ -943,7 +1165,11 @@ class TerrainRenderer(
             uniform vec3 uStopC[6];
             uniform vec3 uRock;
             uniform float uContours;
+            uniform sampler2D uGround;
+            uniform float uGroundOn;
+            uniform vec4 uGroundArea;
             $COMMON
+            $SHADOW
             vec3 ground(float t, float slope) {
                 vec3 c = uStopC[0];
                 for (int i = 0; i < 5; i++) {
@@ -958,8 +1184,17 @@ class TerrainRenderer(
                 float h = vWorld.z / uExag;
                 float t = (h - uHeights.x) / (uHeights.y - uHeights.x);
                 vec3 c = ground(t, 1.0 - n.z);
+                // The map on the ground: green cover, built-up areas and water.
+                vec4 gm = vec4(0.0);
+                if (uGroundOn > 0.5) {
+                    vec2 guv = (vWorld.xy - uGroundArea.xy) / uGroundArea.zw;
+                    if (guv.x > 0.0 && guv.y > 0.0 && guv.x < 1.0 && guv.y < 1.0) gm = texture(uGround, guv);
+                }
+                c = mix(c, vec3(0.085, 0.17, 0.06), gm.r * 0.7);
+                c = mix(c, vec3(0.36, 0.34, 0.31), gm.b * 0.55);
+                float wet = max(vWater, gm.g);
                 float ndl = dot(n, uLight);
-                float diffuse = max(ndl, 0.0);
+                float diffuse = max(ndl, 0.0) * sunLit(vWorld, n);
                 float wrap = max((ndl + 0.3) / 1.3, 0.0);
                 c *= uAmbient * (0.6 + 0.4 * n.z) + uSun * (0.9 * diffuse + 0.15 * wrap);
                 float dist = length(vRel);
@@ -967,17 +1202,17 @@ class TerrainRenderer(
                 float f = fract(h / 100.0);
                 float lineM = min(f, 1.0 - f) * 100.0;
                 float widthM = 1.2 + dist / 2500.0;
-                if (lineM < widthM) c *= 1.0 - 0.22 * uContours * (1.0 - vWater) * (1.0 - lineM / widthM) * exp(-dist / 30000.0);
+                if (lineM < widthM) c *= 1.0 - 0.22 * uContours * (1.0 - wet) * (1.0 - lineM / widthM) * exp(-dist / 30000.0);
                 vec3 ray = normalize(vRel);
                 // Water: a rippled surface reflecting the sky, with the sun's glint on it.
-                if (vWater > 0.02) {
+                if (wet > 0.02) {
                     vec2 wp = vWorld.xy / 35.0 + vec2(uTime * 0.6, uTime * 0.4);
                     vec3 wn = normalize(vec3((vnoise(wp) - 0.5) * 0.25, (vnoise(wp + 31.7) - 0.5) * 0.25, 1.0));
                     vec3 refl = reflect(ray, wn);
                     float fres = 0.04 + 0.96 * pow(1.0 - max(dot(-ray, wn), 0.0), 5.0);
                     vec3 wc = mix(uWater * (uAmbient * 0.8 + uSun * 0.25 * max(uLight.z, 0.0)), skyColor(refl), fres);
                     wc += uSun * pow(max(dot(refl, uLight), 0.0), 120.0) * 1.5;
-                    c = mix(c, wc, clamp(vWater, 0.0, 1.0));
+                    c = mix(c, wc, clamp(wet, 0.0, 1.0));
                 }
                 // Shadows of the clouds overhead, cast along the light.
                 vec2 sxy = vWorld.xy + uLight.xy / max(uLight.z, 0.2) * (uCloudAlt - vWorld.z);
@@ -992,6 +1227,103 @@ class TerrainRenderer(
                 vec3 sky = mix(uHorizon, uHaze, 0.5) + uGlow * 0.4 * pow(max(dot(ray, uLight), 0.0), 6.0);
                 c = mix(c, sky, e * e);
                 outColor = vec4(toSrgb(c), 1.0);
+            }
+        """
+
+        /** The ground map image: metres a pixel at best, and the largest side. */
+        const val GROUND_M_PER_PX = 4.0
+        const val GROUND_MAX_PX = 2048
+        const val SHADOW_PX = 2048
+
+        /** Shadow lookup shared by the lit shaders: 1 in sunlight, down to 0 in shadow. */
+        const val SHADOW = """
+            uniform highp sampler2DShadow uShadowMap;
+            uniform mat4 uLightVP;
+            uniform vec3 uShadowOrigin;
+            uniform float uShadowOn;
+            float sunLit(vec3 world, vec3 n) {
+                if (uShadowOn < 0.5) return 1.0;
+                vec4 p = uLightVP * vec4(world - uShadowOrigin, 1.0);
+                vec3 s = p.xyz / p.w * 0.5 + 0.5;
+                if (s.x <= 0.0 || s.y <= 0.0 || s.x >= 1.0 || s.y >= 1.0 || s.z >= 1.0) return 1.0;
+                float bias = 0.0002 + 0.0006 * (1.0 - clamp(dot(n, uLight), 0.0, 1.0));
+                float texel = 1.0 / 2048.0;
+                float sum = 0.0;
+                for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) {
+                    sum += texture(uShadowMap, vec3(s.xy + vec2(float(i), float(j)) * texel, s.z - bias));
+                }
+                vec2 e = min(s.xy, 1.0 - s.xy);
+                float fade = clamp(min(e.x, e.y) * 10.0, 0.0, 1.0);
+                return mix(1.0, 0.25 + 0.75 * sum / 9.0, fade);
+            }
+        """
+
+        const val DEPTH_VS = """#version 300 es
+            layout(location = 0) in vec3 aPos;
+            layout(location = 2) in vec3 aInfo;
+            uniform mat4 uLightVP;
+            uniform vec3 uOrigin;
+            uniform float uGrow;
+            void main() {
+                vec3 p = aPos;
+                p.z -= aInfo.z * (1.0 - uGrow);
+                gl_Position = uLightVP * vec4(p - uOrigin, 1.0);
+            }
+        """
+
+        const val DEPTH_FS = """#version 300 es
+            precision mediump float;
+            void main() {}
+        """
+
+        // aInfo: x = across the road (-1..1), y = the road kind, z = metres along it.
+        const val ROAD_VS = """#version 300 es
+            layout(location = 0) in vec3 aPos;
+            layout(location = 1) in vec3 aInfo;
+            uniform mat4 uViewProj;
+            uniform vec3 uEye;
+            out vec3 vWorld;
+            out vec3 vRel;
+            out vec3 vInfo;
+            void main() {
+                vec3 rel = aPos - uEye;
+                vWorld = aPos;
+                vRel = rel;
+                vInfo = aInfo;
+                gl_Position = uViewProj * vec4(rel, 1.0);
+            }
+        """
+
+        const val ROAD_FS = """#version 300 es
+            precision highp float;
+            in vec3 vWorld;
+            in vec3 vRel;
+            in vec3 vInfo;
+            out vec4 outColor;
+            uniform float uFogDist;
+            $COMMON
+            $SHADOW
+            void main() {
+                float kind = floor(vInfo.y + 0.5);
+                bool major = kind < 3.5;
+                float across = abs(vInfo.x);
+                vec3 c = major ? vec3(0.17, 0.17, 0.18) : vec3(0.21, 0.205, 0.20);
+                if (kind > 6.5) c = vec3(0.33, 0.26, 0.19); // tracks: packed earth
+                // White edge lines and a dashed centre line on the big roads.
+                if (major && across > 0.84 && across < 0.92) c = vec3(0.75);
+                if (major && across < 0.04 && fract(vInfo.z / 14.0) < 0.5) c = vec3(0.78, 0.70, 0.40);
+                vec3 n = vec3(0.0, 0.0, 1.0);
+                float lit = max(uLight.z, 0.0) * sunLit(vWorld, n);
+                c *= uAmbient * 0.95 + uSun * 0.9 * lit;
+                // Street lights on the big roads after dark.
+                if (major) c += vec3(1.0, 0.62, 0.30) * 0.10 * uNight * (1.0 - across * 0.6);
+                vec2 sxy = vWorld.xy + uLight.xy / max(uLight.z, 0.2) * (uCloudAlt - vWorld.z);
+                c *= 1.0 - 0.5 * cloudDensity(sxy) * (1.0 - uNight);
+                float dist = length(vRel);
+                float fog = 1.0 - exp(-pow(dist / uFogDist, 1.6));
+                c = mix(c, uHaze, clamp(fog * 0.9, 0.0, 0.95));
+                float a = (1.0 - smoothstep(2500.0, 7000.0, dist)) * smoothstep(1.0, 0.85, across);
+                outColor = vec4(toSrgb(c), a);
             }
         """
 
@@ -1033,6 +1365,7 @@ class TerrainRenderer(
             out vec4 outColor;
             uniform float uFogDist;
             $COMMON
+            $SHADOW
             // Plastered walls: off-whites, sand, terracotta, pale grey-blue (linear light).
             vec3 paint(float s) {
                 vec3 c0 = vec3(0.62, 0.58, 0.50);
@@ -1051,7 +1384,7 @@ class TerrainRenderer(
                 if (roof) base = mix(base, vec3(0.38, 0.37, 0.36), 0.5);
                 float ndl = dot(n, uLight);
                 float wrap = max((ndl + 0.3) / 1.3, 0.0);
-                vec3 c = base * (uAmbient * (0.75 + 0.35 * n.z) + uSun * (0.85 * max(ndl, 0.0) + 0.12 * wrap));
+                vec3 c = base * (uAmbient * (0.75 + 0.35 * n.z) + uSun * (0.85 * max(ndl, 0.0) * sunLit(vWorld, n) + 0.12 * wrap));
                 if (!roof) {
                     float lift = vInfo.z;
                     // Darker where the wall meets the ground.
