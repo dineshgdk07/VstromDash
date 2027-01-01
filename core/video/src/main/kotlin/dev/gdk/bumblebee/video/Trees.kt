@@ -32,10 +32,20 @@ object Trees {
 
     fun scatter(map: GroundMap, route: List<Vec3>, buildings: BuildingLayer? = null, max: Int = MAX_TREES): TreeLayer? {
         if (route.size < 2) return null
-        val near = SegmentIndex(route.zipWithNext().map { (a, b) -> doubleArrayOf(a.x, a.y, b.x, b.y, STRIP_M) }, STRIP_M)
+        // The route every 100 m or so is plenty for "near the road", and keeps a long ride's index small.
+        val coarse = ArrayList<Vec3>()
+        var acc = 0.0
+        for (i in route.indices) {
+            if (i > 0) acc += (route[i] - route[i - 1]).flatLength
+            if (i == 0 || i == route.lastIndex || acc >= 100.0) {
+                coarse += route[i]
+                acc = 0.0
+            }
+        }
+        val near = SegmentIndex(coarse.zipWithNext().map { (a, b) -> doubleArrayOf(a.x, a.y, b.x, b.y, STRIP_M) }, STRIP_M)
         val roads = SegmentIndex(
             map.roads.flatMap { r -> (0 until r.xs.size - 1).map { k -> doubleArrayOf(r.xs[k], r.ys[k], r.xs[k + 1], r.ys[k + 1], r.kind.widthM / 2 + 3) } },
-            60.0,
+            100.0,
         )
         val boxes = buildings?.footprints?.map { fp ->
             doubleArrayOf(fp.xs.min() - 2, fp.ys.min() - 2, fp.xs.max() + 2, fp.ys.max() + 2)

@@ -77,6 +77,9 @@ object Ground {
     const val AREA_ZOOM = 12
     const val MAX_AREA_TILES = 30
     const val MAX_ROAD_POINTS = 250_000
+
+    /** Most outline points kept for water, green and built-up areas, whatever the ride's length. */
+    const val MAX_AREA_POINTS = 400_000
     const val NOTE_OFFLINE = "Couldn't get map data (offline?), so the ground shows no roads."
     const val NOTE_NONE = "No map data around this route, so the ground shows no roads."
 
@@ -95,16 +98,14 @@ object Ground {
             wide = wide.sortedBy { (it.x + 0.5 - mx) * (it.x + 0.5 - mx) + (it.y + 0.5 - my) * (it.y + 0.5 - my) }.take(MAX_AREA_TILES)
         }
         val tiles = near + wide
-        val fetched = source.fetch(tiles)
-        val failed = fetched.count { it is TileFetch.Failed }
-        if (failed * 2 > tiles.size) return GroundResult(null, NOTE_OFFLINE)
-
         val roads = ArrayList<Road>()
         val areas = ArrayList<GroundArea>()
         val landmarks = ArrayList<Landmark>()
         var points = 0
-        for ((i, t) in tiles.withIndex()) {
-            val f = fetched.getOrNull(i) as? TileFetch.Data ?: continue
+        var areaPoints = 0
+        // A batch at a time, so a long ride never holds all its tiles at once.
+        val failed = Buildings.fetchInBatches(source, tiles) { t, fetched ->
+            val f = fetched as? TileFetch.Data ?: return@fetchInBatches
             val vt = VectorTile.decode(f.bytes) { it in LAYERS }
             for (layer in vt.layers) {
                 val ex = layer.extent.toDouble()
@@ -152,7 +153,9 @@ object Ground {
                             if (!feature.isPolygon) continue
                             val (kind, strength) = areaOf(layer.name, cls) ?: continue
                             for (poly in feature.polygons()) {
+                                if (areaPoints > MAX_AREA_POINTS) break
                                 val rings = poly.mapNotNull { r -> Buildings.clip(r, bx0, by0, bx1, by1)?.let { toLocal(it, ex, f.at, frame) } }
+                                areaPoints += rings.sumOf { it.first.size }
                                 if (rings.isNotEmpty()) areas += GroundArea(rings, kind, strength)
                             }
                         }
@@ -160,6 +163,7 @@ object Ground {
                 }
             }
         }
+        if (failed * 2 > tiles.size) return GroundResult(null, NOTE_OFFLINE)
         if (roads.isEmpty() && areas.isEmpty()) return GroundResult(null, NOTE_NONE)
         return GroundResult(GroundMap(roads, areas, landmarks.distinctBy { "${it.name}|${(it.x / 200).toInt()}|${(it.y / 200).toInt()}" }), null)
     }

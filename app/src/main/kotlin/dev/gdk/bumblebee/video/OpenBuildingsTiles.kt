@@ -1,7 +1,10 @@
 package dev.gdk.bumblebee.video
 
 import android.content.Context
+import android.util.JsonReader
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.io.InputStreamReader
 import java.io.File
 import java.net.URLEncoder
 import java.security.MessageDigest
@@ -61,38 +64,93 @@ class OpenBuildingsTiles(context: Context, private val maxBytes: Long = 150L * 1
         val out = mutableListOf<HeightRaster>()
         for (name in names) {
             if (!name.startsWith("v1/manifests/")) continue
-            val text = BuildingTiles.get("$STORAGE/$name")?.takeIf { it.isNotEmpty() }?.toString(Charsets.UTF_8) ?: return null
-            out += runCatching { parse(text) }.getOrNull() ?: return null
+            val bytes = BuildingTiles.get("$STORAGE/$name")?.takeIf { it.isNotEmpty() } ?: return null
+            out += runCatching { parse(bytes) }.getOrNull() ?: return null
         }
         return out
     }
 
-    private fun parse(text: String): List<HeightRaster> {
-        val m = JSONObject(text)
-        val prefix = m.getString("uriPrefix")
-        require(prefix.startsWith(BUCKET_GS)) { "Unexpected raster location" }
-        val base = STORAGE + "/" + prefix.removePrefix("gs://")
-        val out = mutableListOf<HeightRaster>()
-        val sets = m.getJSONArray("tilesets")
-        for (i in 0 until sets.length()) {
-            val sources = sets.getJSONObject(i).getJSONArray("sources")
-            for (j in 0 until sources.length()) {
-                val s = sources.getJSONObject(j)
-                val uri = s.getJSONArray("uris").getString(0)
-                if (uri.contains("..") || uri.contains("://")) continue
-                val a = s.getJSONObject("affineTransform")
-                val d = s.getJSONObject("dimensions")
-                out += HeightRaster(
-                    uri = base + uri,
-                    x0 = a.getDouble("translateX"),
-                    yTop = a.getDouble("translateY"),
-                    pixelM = a.getDouble("scaleX"),
-                    width = d.getInt("width"),
-                    height = d.getInt("height"),
-                )
+    /**
+     * Reads a manifest (a few MB of JSON) as a stream, keeping only each raster's place and size.
+     * A whole JSON tree of it would take tens of MB at once.
+     */
+    private fun parse(bytes: ByteArray): List<HeightRaster> {
+        var prefix: String? = null
+        val sources = ArrayList<RawSource>()
+        JsonReader(InputStreamReader(ByteArrayInputStream(bytes), Charsets.UTF_8)).use { r ->
+            r.beginObject()
+            while (r.hasNext()) {
+                when (r.nextName()) {
+                    "uriPrefix" -> prefix = r.nextString()
+                    "tilesets" -> {
+                        r.beginArray()
+                        while (r.hasNext()) {
+                            r.beginObject()
+                            while (r.hasNext()) {
+                                if (r.nextName() != "sources") { r.skipValue(); continue }
+                                r.beginArray()
+                                while (r.hasNext()) sources += source(r)
+                                r.endArray()
+                            }
+                            r.endObject()
+                        }
+                        r.endArray()
+                    }
+                    else -> r.skipValue()
+                }
+            }
+            r.endObject()
+        }
+        val p = prefix ?: error("No raster location")
+        require(p.startsWith(BUCKET_GS)) { "Unexpected raster location" }
+        val base = STORAGE + "/" + p.removePrefix("gs://")
+        return sources.mapNotNull { s ->
+            val uri = s.uri ?: return@mapNotNull null
+            if (uri.contains("..") || uri.contains("://")) return@mapNotNull null
+            HeightRaster(base + uri, s.x0, s.yTop, s.pixelM, s.width, s.height)
+        }
+    }
+
+    private class RawSource(var uri: String? = null, var x0: Double = 0.0, var yTop: Double = 0.0, var pixelM: Double = 0.5, var width: Int = 0, var height: Int = 0)
+
+    private fun source(r: JsonReader): RawSource {
+        val s = RawSource()
+        r.beginObject()
+        while (r.hasNext()) {
+            when (r.nextName()) {
+                "uris" -> {
+                    r.beginArray()
+                    while (r.hasNext()) { val u = r.nextString(); if (s.uri == null) s.uri = u }
+                    r.endArray()
+                }
+                "affineTransform" -> {
+                    r.beginObject()
+                    while (r.hasNext()) {
+                        when (r.nextName()) {
+                            "translateX" -> s.x0 = r.nextDouble()
+                            "translateY" -> s.yTop = r.nextDouble()
+                            "scaleX" -> s.pixelM = r.nextDouble()
+                            else -> r.skipValue()
+                        }
+                    }
+                    r.endObject()
+                }
+                "dimensions" -> {
+                    r.beginObject()
+                    while (r.hasNext()) {
+                        when (r.nextName()) {
+                            "width" -> s.width = r.nextInt()
+                            "height" -> s.height = r.nextInt()
+                            else -> r.skipValue()
+                        }
+                    }
+                    r.endObject()
+                }
+                else -> r.skipValue()
             }
         }
-        return out
+        r.endObject()
+        return s
     }
 
     private fun readIndex(file: File): List<HeightRaster>? = runCatching {
