@@ -46,6 +46,53 @@ class VectorTile private constructor(val layers: List<Layer>) {
             return out
         }
 
+        val isLine: Boolean get() = type == LINESTRING
+
+        /** Line strings as x, y pairs in tile units, each with at least two points. */
+        fun lines(): List<DoubleArray> {
+            val out = mutableListOf<DoubleArray>()
+            var cur = ArrayList<Double>()
+            var x = 0
+            var y = 0
+            var i = 0
+            while (i < geometry.size) {
+                val cmd = geometry[i++]
+                val id = cmd and 0x7
+                val count = cmd ushr 3
+                if (id != MOVE_TO && id != LINE_TO) break
+                repeat(count) {
+                    if (i + 1 >= geometry.size) return out.also { if (cur.size >= 4) it += cur.toDoubleArray() }
+                    if (id == MOVE_TO) {
+                        if (cur.size >= 4) out += cur.toDoubleArray()
+                        cur = ArrayList()
+                    }
+                    x += zigzag(geometry[i++])
+                    y += zigzag(geometry[i++])
+                    cur += x.toDouble()
+                    cur += y.toDouble()
+                }
+            }
+            if (cur.size >= 4) out += cur.toDoubleArray()
+            return out
+        }
+
+        /**
+         * Polygons with their holes: each list starts with an outer ring, and the rings after it
+         * with the opposite winding are its holes.
+         */
+        fun polygons(): List<List<DoubleArray>> {
+            val rings = rings()
+            if (rings.isEmpty()) return emptyList()
+            val firstSign = Math.signum(area(rings[0]))
+            if (firstSign == 0.0) return emptyList()
+            val out = mutableListOf<MutableList<DoubleArray>>()
+            for (r in rings) {
+                val s = Math.signum(area(r))
+                if (s == firstSign || out.isEmpty()) out += mutableListOf(r) else if (s != 0.0) out.last() += r
+            }
+            return out
+        }
+
         /**
          * Polygons as outer rings only: a ring with the same winding as the feature's first ring
          * starts a polygon, an opposite one is a hole (courtyards are left out, roofs cover them).
@@ -62,6 +109,7 @@ class VectorTile private constructor(val layers: List<Layer>) {
     }
 
     companion object {
+        const val LINESTRING = 2
         const val POLYGON = 3
         private const val MOVE_TO = 1
         private const val LINE_TO = 2

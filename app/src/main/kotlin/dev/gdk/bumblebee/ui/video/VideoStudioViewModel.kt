@@ -66,15 +66,27 @@ class VideoStudioViewModel(app: Application, private val rideId: Long) : Android
     private val mapMemory = ConcurrentHashMap<Long, IntArray>()
 
     private val buildingTiles = dev.gdk.bumblebee.video.BuildingTiles(app)
+    private val heightSource = dev.gdk.bumblebee.video.OpenBuildingsTiles(app)
 
     /** The last buildings found, reused while only the look changes; failures aren't kept, so a retry can succeed. */
     @Volatile private var buildingMemo: Pair<String, dev.gdk.bumblebee.video.BuildingResult>? = null
     private val buildingLoader = dev.gdk.bumblebee.video.BuildingLoader { route, frame, cap ->
         val key = "${route.size}:${route.first().x}:${route.first().y}:${route.last().x}:${route.last().y}:${frame.lat0}:${frame.lng0}:$cap"
         buildingMemo?.takeIf { it.first == key }?.second
-            ?: dev.gdk.bumblebee.video.Buildings.load(route, frame, buildingTiles, cap).also { r ->
+            ?: dev.gdk.bumblebee.video.Buildings.loader(buildingTiles, heightSource).load(route, frame, cap).also { r ->
                 if (r.tilesFailed == 0) buildingMemo = key to r
             }
+    }
+
+    /** The last ground map found, reused while only the look changes; an offline result isn't kept. */
+    @Volatile private var groundMemo: Pair<String, dev.gdk.bumblebee.video.GroundResult>? = null
+    private val groundLoader = dev.gdk.bumblebee.video.GroundLoader { route, frame, area ->
+        val key = "${route.size}:${route.first().x}:${route.first().y}:${route.last().x}:${route.last().y}:${frame.lat0}:${frame.lng0}"
+        groundMemo?.takeIf { it.first == key }?.second
+            ?: dev.gdk.bumblebee.video.Ground.loader(dev.gdk.bumblebee.video.BuildingSource { buildingTiles.mapTiles(it) })
+                .load(route, frame, area).also { r ->
+                    if (r.note != dev.gdk.bumblebee.video.Ground.NOTE_OFFLINE) groundMemo = key to r
+                }
     }
 
     private fun mapTile(z: Int, x: Int, y: Int): IntArray? {
@@ -147,7 +159,7 @@ class VideoStudioViewModel(app: Application, private val rideId: Long) : Android
         val inp = input ?: return
         _ui.update { it.copy(preparing = true) }
         val config = _ui.value.config
-        val plan = withContext(Dispatchers.Default) { runCatching { RideVideoPlan.build(inp, config, ::tile, ::mapTile, buildingLoader, dev.gdk.bumblebee.video.Buildings.PREVIEW_CAP) }.getOrNull() }
+        val plan = withContext(Dispatchers.Default) { runCatching { RideVideoPlan.build(inp, config, ::tile, ::mapTile, buildingLoader, dev.gdk.bumblebee.video.Buildings.PREVIEW_CAP, groundLoader) }.getOrNull() }
         if (plan == null) {
             _ui.update { it.copy(preparing = false, plan = null, blocked = "The ride is too short for a video once the first and last 500 m are hidden.") }
             return

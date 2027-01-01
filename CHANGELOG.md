@@ -13,6 +13,15 @@ All notable changes to Bumblebee. Versions follow [Semantic Versioning](https://
   works offline next time. Heights come from the map where it has them and are estimated where
   it doesn't. When there's no building data, or it can't be fetched, the video shows terrain
   only and the Studio says so. Off by default.
+- **Roads, water and parks on the ground in ride videos.** Switch on "Roads, water and parks"
+  in the Studio's World section and the ground shows the real road network (wider, lined roads
+  for highways), rivers, lakes, parks, forests and built-up areas, from OpenFreeMap's
+  OpenStreetMap tiles, with no key. Off by default.
+- **Measured building heights.** Where the map has no height for a building, ride videos now
+  use the height measured from satellite images in Google Open Buildings 2.5D, so towns stop
+  looking like rows of equal boxes. Falls back to the estimate when the data can't be fetched.
+- **Sun shadows.** Buildings and hills cast shadows from the ride's sun ("Sun shadows" in the
+  World section, on by default). Exports take a little longer with shadows on.
 
 ## [0.2.2] - 2026-10-26
 
