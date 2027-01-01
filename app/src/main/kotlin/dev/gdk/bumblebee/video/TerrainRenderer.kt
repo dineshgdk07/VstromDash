@@ -48,6 +48,9 @@ class TerrainRenderer(
     /** Uploaded in init when the plan has a ground map. */
     private var roads: RoadBuffers? = null
 
+    /** Uploaded in init when the plan has trees. */
+    private var trees: RoadBuffers? = null
+
     /** The ground map's areas as an image over [groundArea], or 0; set in init. */
     private var groundTex: Int = 0
     private var groundArea = FloatArray(4)
@@ -82,9 +85,13 @@ class TerrainRenderer(
         upload(base)
         land.detail?.let { upload(TerrainMesh.build(it, ex, surface = land, water = water)) }
         buildings = plan.buildings?.let { uploadBuildings(BuildingMesh.build(it, land, ex)) }
-        plan.ground?.let { g ->
+        plan.ground?.takeIf { cfg.streets }?.let { g ->
             roads = uploadRoads(RoadMesh.build(g, land, ex))
             groundTex = uploadGround(g, land.detail ?: land.base)
+        }
+        plan.trees?.let { t ->
+            val mesh = TreeMesh.build(t, land, ex)
+            trees = uploadMesh(mesh.vertices, mesh.indices)
         }
         if (cfg.shadows) shadow = makeShadowMap()
 
@@ -149,7 +156,7 @@ class TerrainRenderer(
         val pose = plan.camera(t)
         val dist = (pose.target - pose.eye).length
         val vm = ViewMath(pose, width.toDouble() / height, near = max(2.0, dist * 0.004), far = fogDist * 4)
-        drawShadowMap(pose.target, dist, buildingGrow(vm))
+        drawShadowMap(pose.target, dist, max(buildingGrow(vm), if (trees != null) treeGrow(vm) else 0f))
 
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbo)
         GLES30.glViewport(0, 0, width, height)
@@ -161,6 +168,7 @@ class TerrainRenderer(
         drawTerrain(vm)
         drawRoads(vm)
         drawBuildings(vm)
+        drawTrees(vm)
         drawClouds(vm)
         val (upTo, fade) = trailAt(cue)
         if (bikeShown(cue)) drawBike(vm, upTo)
@@ -180,6 +188,8 @@ class TerrainRenderer(
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, resolveTex)
         copyProg.use()
         GLES30.glUniform1i(copyProg.loc("uTex"), 0)
+        GLES30.glUniform1f(copyProg.loc("uBlur"), speedBlur(cue))
+        GLES30.glUniform1f(copyProg.loc("uAspect"), width.toFloat() / height)
         fullScreen(copyProg)
         if (overlay != null) drawOverlay(overlay)
         checkGl("draw")
@@ -367,17 +377,19 @@ class TerrainRenderer(
         return (grow * grow * (3 - 2 * grow)).toFloat()
     }
 
-    private fun uploadRoads(mesh: RoadMesh): RoadBuffers? {
-        if (mesh.indices.isEmpty()) return null
+    private fun uploadRoads(mesh: RoadMesh): RoadBuffers? = uploadMesh(mesh.vertices, mesh.indices)
+
+    private fun uploadMesh(vertices: FloatArray, indices: IntArray): RoadBuffers? {
+        if (indices.isEmpty()) return null
         val b = IntArray(2)
         GLES30.glGenBuffers(2, b, 0)
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, b[0])
-        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, mesh.vertices.size * 4, floatBuffer(mesh.vertices), GLES30.GL_STATIC_DRAW)
+        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, vertices.size * 4, floatBuffer(vertices), GLES30.GL_STATIC_DRAW)
         GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, b[1])
-        val ib = ByteBuffer.allocateDirect(mesh.indices.size * 4).order(ByteOrder.nativeOrder()).asIntBuffer()
-        ib.put(mesh.indices).position(0)
-        GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, mesh.indices.size * 4, ib, GLES30.GL_STATIC_DRAW)
-        return RoadBuffers(b[0], b[1], mesh.indices.size)
+        val ib = ByteBuffer.allocateDirect(indices.size * 4).order(ByteOrder.nativeOrder()).asIntBuffer()
+        ib.put(indices).position(0)
+        GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, indices.size * 4, ib, GLES30.GL_STATIC_DRAW)
+        return RoadBuffers(b[0], b[1], indices.size)
     }
 
     /** Paints the ground map's areas into a mipmapped image covering [grid]. */
@@ -495,6 +507,15 @@ class TerrainRenderer(
             GLES30.glDrawElements(GLES30.GL_TRIANGLES, b.count, GLES30.GL_UNSIGNED_INT, 0)
             GLES30.glDisableVertexAttribArray(2)
         }
+        val tr = trees
+        if (tr != null && grow > 0.01f) {
+            GLES30.glUniform1f(p.loc("uGrow"), 1f)
+            GLES30.glVertexAttrib4f(2, 0f, 0f, 0f, 0f)
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, tr.vbo)
+            GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, TreeMesh.FLOATS * 4, 0)
+            GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, tr.ibo)
+            GLES30.glDrawElements(GLES30.GL_TRIANGLES, tr.count, GLES30.GL_UNSIGNED_INT, 0)
+        }
         GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
     }
@@ -510,6 +531,54 @@ class TerrainRenderer(
     }
 
     private val depthProg = Program(DEPTH_VS, DEPTH_FS)
+    private val treeProg = Program(TREE_VS, TREE_FS)
+
+    /** Trees, risen from the ground as the camera comes down, like the buildings. */
+    private fun drawTrees(vm: ViewMath) {
+        val m = trees ?: return
+        val g = treeGrow(vm)
+        if (g <= 0.01f) return
+        val p = treeProg
+        p.use()
+        lookUniforms(p)
+        shadowUniforms(p)
+        GLES30.glUniformMatrix4fv(p.loc("uViewProj"), 1, false, vm.viewProj, 0)
+        GLES30.glUniform3f(p.loc("uEye"), vm.eye.x.toFloat(), vm.eye.y.toFloat(), vm.eye.z.toFloat())
+        GLES30.glUniform1f(p.loc("uFogDist"), fogDist.toFloat())
+        GLES30.glUniform1f(p.loc("uGrow"), g)
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+        GLES30.glDepthFunc(GLES30.GL_LESS)
+        val stride = TreeMesh.FLOATS * 4
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, m.vbo)
+        GLES30.glEnableVertexAttribArray(0)
+        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, stride, 0)
+        GLES30.glEnableVertexAttribArray(1)
+        GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, stride, 12)
+        GLES30.glEnableVertexAttribArray(2)
+        GLES30.glVertexAttribPointer(2, 2, GLES30.GL_FLOAT, false, stride, 24)
+        GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, m.ibo)
+        GLES30.glDrawElements(GLES30.GL_TRIANGLES, m.count, GLES30.GL_UNSIGNED_INT, 0)
+        GLES30.glDisableVertexAttribArray(1)
+        GLES30.glDisableVertexAttribArray(2)
+    }
+
+    /** Like [buildingGrow], but for trees, which exist without buildings. */
+    private fun treeGrow(vm: ViewMath): Float {
+        val above = vm.eye.z - plan.land.heightAt(vm.eye.x, vm.eye.y) * plan.exaggeration
+        val grow = 1.0 - ((above - BUILDINGS_FULL_M) / (BUILDINGS_GONE_M - BUILDINGS_FULL_M)).coerceIn(0.0, 1.0)
+        return (grow * grow * (3 - 2 * grow)).toFloat()
+    }
+
+    /**
+     * How strongly to blur the frame's edges for speed: none below 60 km/h, full at 120, only
+     * while riding, and only with the speed feel on.
+     */
+    private fun speedBlur(cue: Cue): Float {
+        if (!cfg.speedFeel || cue.shot != Shot.RIDE) return 0f
+        val kmh = plan.speedAt(cue.distanceM).toDouble()
+        val x = ((kmh - 60.0) / 60.0).coerceIn(0.0, 1.0)
+        return (x * x * (3 - 2 * x)).toFloat()
+    }
     private val roadProg = Program(ROAD_VS, ROAD_FS)
 
     /**
@@ -987,6 +1056,8 @@ class TerrainRenderer(
             GLES30.glDeleteTextures(1, intArrayOf(it.tex), 0)
         }
         depthProg.release()
+        treeProg.release()
+        trees?.let { GLES30.glDeleteBuffers(2, intArrayOf(it.vbo, it.ibo), 0) }
         roadProg.release()
         GLES30.glDeleteBuffers(1, intArrayOf(cloudVbo), 0)
         cloudProg.release()
@@ -1613,12 +1684,76 @@ class TerrainRenderer(
             }
         """
 
+        // With uBlur above zero, streaks the frame toward its edges, as speed does: eight taps along
+        // the line to the centre, longer further out, none in the middle where the bike is.
         const val COPY_FS = """#version 300 es
             precision mediump float;
             in vec2 vUv;
             out vec4 outColor;
             uniform sampler2D uTex;
-            void main() { outColor = vec4(texture(uTex, vUv).rgb, 1.0); }
+            uniform float uBlur;
+            uniform float uAspect;
+            void main() {
+                if (uBlur <= 0.001) {
+                    outColor = vec4(texture(uTex, vUv).rgb, 1.0);
+                    return;
+                }
+                vec2 d = vUv - 0.5;
+                float edge = smoothstep(0.18, 0.62, length(d * vec2(uAspect, 1.0)));
+                vec2 stepUv = d * (0.03 * uBlur * edge / 7.0);
+                vec3 c = vec3(0.0);
+                for (int k = 0; k < 8; k++) c += texture(uTex, vUv - stepUv * float(k)).rgb;
+                outColor = vec4(c / 8.0, 1.0);
+            }
+        """
+
+        // aSeed: x = the tree's seed, y = the ground height under it.
+        const val TREE_VS = """#version 300 es
+            layout(location = 0) in vec3 aPos;
+            layout(location = 1) in vec3 aNormal;
+            layout(location = 2) in vec2 aSeed;
+            uniform mat4 uViewProj;
+            uniform vec3 uEye;
+            uniform float uGrow;
+            out vec3 vWorld;
+            out vec3 vRel;
+            out vec3 vNormal;
+            out float vSeed;
+            void main() {
+                vec3 p = aPos;
+                p.z = aSeed.y + (p.z - aSeed.y) * uGrow;
+                vec3 rel = p - uEye;
+                vWorld = p;
+                vRel = rel;
+                vNormal = aNormal;
+                vSeed = aSeed.x;
+                gl_Position = uViewProj * vec4(rel, 1.0);
+            }
+        """
+
+        const val TREE_FS = """#version 300 es
+            precision highp float;
+            in vec3 vWorld;
+            in vec3 vRel;
+            in vec3 vNormal;
+            in float vSeed;
+            out vec4 outColor;
+            uniform float uFogDist;
+            $COMMON
+            $SHADOW
+            void main() {
+                vec3 n = normalize(vNormal);
+                vec3 base = mix(vec3(0.045, 0.10, 0.03), vec3(0.11, 0.18, 0.05), vSeed);
+                float ndl = dot(n, uLight);
+                float wrap = max((ndl + 0.4) / 1.4, 0.0);
+                vec3 c = base * (uAmbient * (0.7 + 0.3 * n.z) + uSun * (0.85 * max(ndl, 0.0) * sunLit(vWorld, n) + 0.15 * wrap));
+                vec2 sxy = vWorld.xy + uLight.xy / max(uLight.z, 0.2) * (uCloudAlt - vWorld.z);
+                c *= 1.0 - 0.5 * cloudDensity(sxy) * (1.0 - uNight);
+                float dist = length(vRel);
+                float fog = 1.0 - exp(-pow(dist / uFogDist, 1.6));
+                c = mix(c, uHaze, clamp(fog * 0.9, 0.0, 0.95));
+                outColor = vec4(toSrgb(c), 1.0);
+            }
         """
 
         const val OVERLAY_FS = """#version 300 es

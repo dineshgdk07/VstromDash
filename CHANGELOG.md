@@ -22,6 +22,18 @@ All notable changes to Bumblebee. Versions follow [Semantic Versioning](https://
   looking like rows of equal boxes. Falls back to the estimate when the data can't be fetched.
 - **Sun shadows.** Buildings and hills cast shadows from the ride's sun ("Sun shadows" in the
   World section, on by default). Exports take a little longer with shadows on.
+- **Low chase camera.** "Low chase camera, closer to the road" flies about a hundred metres
+  behind the bike and much lower, so the road and the bends feel close. Off by default.
+- **Speed you can feel.** When the ride is fast, the view widens a little and the edges of the
+  frame streak, more the faster you went (from 60 km/h, full at 120). On by default.
+- **Riding highlights.** The video can now pause on the hardest corner (with its speed and the
+  lean it needed), the quickest pull-away from a stop (0–50 km/h time) and the longest straight,
+  all read from the GPS, each with its own camera move.
+- **Trees and landmarks.** With roads, water and parks on, woods and parks near the route get
+  simple trees, and places of worship, lakes and peaks near the road get small name tags.
+- **Records on the closing card.** Lines like "Your 3rd longest ride", "Your highest top speed
+  yet" or "12 min quicker than last time on this road", from the same records as the ride's
+  badges.
 
 ## [0.2.2] - 2026-10-26
 

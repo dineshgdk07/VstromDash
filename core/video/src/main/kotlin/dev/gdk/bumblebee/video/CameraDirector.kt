@@ -67,9 +67,13 @@ data class CameraStyle(
     val momentShots: Boolean = true,
     /** The finale goes top-down so the route can redraw in light. */
     val mapReveal: Boolean = true,
+    /** A lower, closer chase, nearer the road. */
+    val low: Boolean = false,
+    /** Widen the view when the ride is fast. */
+    val speedFeel: Boolean = false,
 ) {
     companion object {
-        fun of(c: VideoConfig) = CameraStyle(c.cameraDistance, c.bank, c.hairpinView, c.momentShots, c.mapReveal)
+        fun of(c: VideoConfig) = CameraStyle(c.cameraDistance, c.bank, c.hairpinView, c.momentShots, c.mapReveal, c.lowCamera, c.speedFeel)
     }
 }
 
@@ -93,6 +97,8 @@ class CameraDirector(
     private val exaggeration: Double,
     aspect: Double,
     private val style: CameraStyle = CameraStyle(),
+    /** The ride's real speed in km/h at a distance along the route, for [CameraStyle.speedFeel]. */
+    private val speedAt: ((Double) -> Double?)? = null,
 ) {
     /** Kept for callers that only set a distance. */
     constructor(path: RoutePath, grid: Elevation, exaggeration: Double, aspect: Double, distanceScale: Double) :
@@ -116,8 +122,19 @@ class CameraDirector(
     /** The route's size: half its bounding-box diagonal, at least 1 km. */
     val radius: Double = max(1_000.0, Vec3(maxX - minX, maxY - minY, 0.0).length / 2)
 
-    /** Base chase distance behind the marker. */
-    private val back: Double = (radius * 0.07).coerceIn(350.0, 4_000.0) * distanceScale
+    /**
+     * Base chase distance behind the marker. The low camera flies about a third as far back, a
+     * hundred metres or so on most rides: close enough to feel the road, high enough that the
+     * blocky ground and GPS wobble don't show the way they would at road level.
+     */
+    private val back: Double = if (style.low) {
+        (radius * 0.022).coerceIn(LOW_MIN_BACK, 1_200.0) * distanceScale
+    } else {
+        (radius * 0.07).coerceIn(350.0, 4_000.0) * distanceScale
+    }
+
+    /** How high the chase rides for its distance: lower for the low camera. */
+    private val pitch = if (style.low) 0.2 else 0.42
 
     /**
      * The camera at video time [t]: the cue poses around [t] (within [SMOOTH_S], but never across
@@ -184,7 +201,7 @@ class CameraDirector(
 
     fun pose(cue: Cue, follow: Double = back): CameraPose = when (cue.shot) {
         Shot.COLD -> teaser(cue.distanceM, cue.progress)
-        Shot.RIDE -> chase(cue.distanceM, follow = follow)
+        Shot.RIDE -> chase(cue.distanceM, follow = follow, fovScale = speedWiden(cue.distanceM))
         Shot.HOLD -> hold(cue.distanceM, cue.progress, follow, cue.moment?.kind)
         Shot.INTRO -> intro(cue.progress)
         Shot.FINISH -> finish(cue.progress)
@@ -227,7 +244,7 @@ class CameraDirector(
         val heading = path.heading(d, dist * 0.8, dist * 1.8)
         val marker = path.at(d)
         val behind = rotate(heading * -1.0, orbitRad)
-        val height = dist * (0.42 + 0.35 * twist + 1.1 * hairpin) * (1 - lower)
+        val height = dist * (pitch + 0.35 * twist + 1.1 * hairpin) * (1 - lower)
         val eye = clearTerrain(marker + behind * dist + Vec3.UP * height, dist * 0.12)
         // Look a little ahead of the marker, so the road to come fills the frame.
         val target = Vec3.lerp(marker, path.at(min(path.length, d + dist * 0.6)), 0.5)
@@ -255,8 +272,24 @@ class CameraDirector(
             MomentKind.CLIMB -> chase(d, orbitRad = s * Math.toRadians(115.0), closer = -0.15 * s, follow = follow, lower = -0.4 * s)
             // A gentle push-in.
             MomentKind.STOP, MomentKind.REFUEL, MomentKind.PHOTO -> chase(d, orbitRad = s * Math.toRadians(20.0), closer = 0.45 * s, follow = follow)
+            // Swing low round the outside of the bend, so its shape fills the frame.
+            MomentKind.CORNER -> chase(d, orbitRad = s * Math.toRadians(100.0), closer = 0.3 * s, follow = follow, lower = 0.5 * s)
+            // Drop low behind and close in, the view widening as the bike pulls away.
+            MomentKind.LAUNCH -> chase(d, orbitRad = s * Math.toRadians(15.0), closer = 0.4 * s, follow = follow, lower = 0.55 * s, fovScale = 1 + 0.15 * s)
+            // Rise and swing wide to show the length of the straight.
+            MomentKind.STRAIGHT -> chase(d, orbitRad = s * Math.toRadians(70.0), closer = -0.2 * s, follow = follow, lower = -0.6 * s)
             else -> chase(d, orbitRad = s * Math.toRadians(55.0), closer = 0.28 * s, follow = follow)
         }
+    }
+
+    /**
+     * How much wider the view gets at the ride's real speed at [d]: none below 40 km/h, up to 12%
+     * at 110 and above. The shot averages poses over time, so the change is always gradual.
+     */
+    fun speedWiden(d: Double): Double {
+        if (!style.speedFeel) return 1.0
+        val kmh = speedAt?.invoke(d) ?: return 1.0
+        return 1.0 + SPEED_WIDEN * smoothstep(40.0, 110.0, kmh)
     }
 
     /** The cold open: half an orbit round the best moment, slightly closer than the chase. */
@@ -308,6 +341,8 @@ class CameraDirector(
         const val FOLLOW_SECONDS = 1.4
         const val SIGHT_SAMPLES = 48
         const val MAX_ROLL = 12.0
+        const val LOW_MIN_BACK = 90.0
+        const val SPEED_WIDEN = 0.12
 
         /** Share of the finish spent climbing away from the end of the ride. */
         const val CLIMB_OUT = 0.45
