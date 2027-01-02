@@ -38,6 +38,11 @@ All notable changes to Bumblebee. Versions follow [Semantic Versioning](https://
 ## [0.2.2] - 2026-10-26
 
 ### Fixed
+- **No crash when Nearby devices isn't allowed.** After a reinstall that restores a backup, the
+  saved bike came back but Android's Nearby devices permission didn't, and opening the app
+  crashed as it reconnected to the bike. The app now asks for Nearby devices at start when a
+  bike is saved, checks it before every Bluetooth call, and until it's allowed shows "Allow
+  Nearby devices" on the Cockpit and in the bike notification instead of crashing.
 - **Backups (Transfer) work, and show their progress.** Packing could fail on a missing number
   (an average over a zero-length ride) and leave an empty ".bin" file behind; it now saves a
   normal .zip, removes the file if anything goes wrong, and says why. Packing and bringing in

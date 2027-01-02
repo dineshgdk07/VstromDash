@@ -16,6 +16,7 @@ import dev.gdk.bumblebee.ble.BleReconnect
 import dev.gdk.bumblebee.ble.ConnectionState
 import dev.gdk.bumblebee.ble.SuzukiGatt
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -42,11 +43,22 @@ import java.util.concurrent.atomic.AtomicReference
  *   - Writes use WRITE_TYPE_DEFAULT (with response) for the 1 Hz heartbeat throughput we need (A3).
  *   - All Bluetooth* operations require BLUETOOTH_CONNECT runtime permission on API 31+.
  */
-@SuppressLint("MissingPermission") // caller verifies permission before constructing
+@SuppressLint("MissingPermission") // connect() checks BlePermissions.canConnect first
 class BleClient(private val context: Context) {
 
     private val tag = "BleClient"
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * Last line of defence: an exception thrown inside one of our coroutines (for example a
+     * SecurityException from the Bluetooth stack) marks the link failed instead of crashing the app.
+     */
+    private val crashGuard = CoroutineExceptionHandler { _, t ->
+        Log.e(tag, "bike link coroutine failed", t)
+        _state.value = ConnectionState.Failed(
+            if (t is SecurityException) BlePermissions.MISSING_REASON else (t.message ?: t.javaClass.simpleName),
+        )
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + crashGuard)
 
     private val _state = MutableStateFlow<ConnectionState>(ConnectionState.Idle)
     val state: StateFlow<ConnectionState> = _state.asStateFlow()
@@ -83,29 +95,42 @@ class BleClient(private val context: Context) {
         }
         if (mac != lastMac) handshakeFailCount = 0
         lastMac = mac
+        if (!BlePermissions.canConnect(context)) {
+            // A restored backup can bring the saved bike back without Nearby devices allowed.
+            // Every call below would throw, so report it and let the app ask for the permission.
+            Log.w(tag, "connect() skipped: BLUETOOTH_CONNECT not granted")
+            _state.value = ConnectionState.Failed(BlePermissions.MISSING_REASON)
+            return
+        }
         Log.i(tag, "connect() mac=$mac")
         scope.launch {
             disconnectInternal()
-            val device: BluetoothDevice? = try {
-                adapter?.getRemoteDevice(mac)
-            } catch (e: IllegalArgumentException) {
-                Log.e(tag, "invalid MAC", e)
-                _state.value = ConnectionState.Failed("invalid MAC: $mac")
-                return@launch
+            try {
+                val device: BluetoothDevice? = try {
+                    adapter?.getRemoteDevice(mac)
+                } catch (e: IllegalArgumentException) {
+                    Log.e(tag, "invalid MAC", e)
+                    _state.value = ConnectionState.Failed("invalid MAC: $mac")
+                    return@launch
+                }
+                if (device == null) {
+                    Log.e(tag, "Bluetooth adapter unavailable")
+                    _state.value = ConnectionState.Failed("Bluetooth adapter unavailable")
+                    return@launch
+                }
+                Log.i(tag, "connectGatt autoConnect=true transport=LE bondState=${device.bondState}")
+                _state.value = ConnectionState.Connecting
+                val gatt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    device.connectGatt(context, /* autoConnect = */ true, callback, BluetoothDevice.TRANSPORT_LE)
+                } else {
+                    device.connectGatt(context, /* autoConnect = */ true, callback)
+                }
+                gattRef.set(gatt)
+            } catch (e: SecurityException) {
+                // Permission taken away between the check above and the call.
+                Log.e(tag, "connect refused: Nearby devices permission missing", e)
+                _state.value = ConnectionState.Failed(BlePermissions.MISSING_REASON)
             }
-            if (device == null) {
-                Log.e(tag, "Bluetooth adapter unavailable")
-                _state.value = ConnectionState.Failed("Bluetooth adapter unavailable")
-                return@launch
-            }
-            Log.i(tag, "connectGatt autoConnect=true transport=LE bondState=${device.bondState}")
-            _state.value = ConnectionState.Connecting
-            val gatt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                device.connectGatt(context, /* autoConnect = */ true, callback, BluetoothDevice.TRANSPORT_LE)
-            } else {
-                device.connectGatt(context, /* autoConnect = */ true, callback)
-            }
-            gattRef.set(gatt)
         }
     }
 

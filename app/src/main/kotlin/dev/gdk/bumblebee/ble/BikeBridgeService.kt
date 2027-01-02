@@ -27,6 +27,7 @@ import androidx.lifecycle.lifecycleScope
 import dev.gdk.bumblebee.DashApp
 import dev.gdk.bumblebee.MainActivity
 import dev.gdk.bumblebee.ble.android.BleClient
+import dev.gdk.bumblebee.ble.android.BlePermissions
 import dev.gdk.bumblebee.ble.android.TelemetrySink
 import dev.gdk.bumblebee.garage.GarageSnapshot
 import dev.gdk.bumblebee.gps.PhoneGps
@@ -731,7 +732,14 @@ class BikeBridgeService : LifecycleService() {
             "Ride paused · $pausedFor min · resumes when you start the bike"
         } else {
             buildList {
-                add(if (linked) "Linked" else "Waiting")
+                val needsNearby = (app.connection.value as? ConnectionState.Failed)?.reason == BlePermissions.MISSING_REASON
+                add(
+                    when {
+                        linked -> "Linked"
+                        needsNearby -> "Open the app to allow Nearby devices"
+                        else -> "Waiting"
+                    },
+                )
                 if (speed != null) add("$speed km/h")
                 if (bars != null) add("$bars bars")
             }.joinToString(" · ")
