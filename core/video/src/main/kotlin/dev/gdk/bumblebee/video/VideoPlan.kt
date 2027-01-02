@@ -52,7 +52,7 @@ object VideoLength {
 
 /** Kinds of highlight, most important first. The rider's own photos come before everything. */
 enum class MomentKind(val rank: Int) {
-    PHOTO(-1), HIGHEST(0), CLIMB(1), TOP_SPEED(2), CORNER(2), LAUNCH(3), STOP(3), REFUEL(4), STRAIGHT(4), LOWEST(5),
+    PHOTO(-1), HIGHEST(0), CLIMB(1), TOP_SPEED(2), CORNER(2), TOWN(2), LAUNCH(3), STOP(3), REFUEL(4), STRAIGHT(4), LOWEST(5),
 }
 
 /** Something worth pausing on, at [distanceM] along the trimmed route. */

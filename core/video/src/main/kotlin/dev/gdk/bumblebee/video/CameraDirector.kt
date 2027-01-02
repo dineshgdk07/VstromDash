@@ -276,6 +276,8 @@ class CameraDirector(
             MomentKind.CORNER -> chase(d, orbitRad = s * Math.toRadians(100.0), closer = 0.3 * s, follow = follow, lower = 0.5 * s)
             // Drop low behind and close in, the view widening as the bike pulls away.
             MomentKind.LAUNCH -> chase(d, orbitRad = s * Math.toRadians(15.0), closer = 0.4 * s, follow = follow, lower = 0.55 * s, fovScale = 1 + 0.15 * s)
+            // Come right down over the town and drift round it, so its buildings fill the frame.
+            MomentKind.TOWN -> chase(d, orbitRad = s * Math.toRadians(45.0), closer = 0.7 * s, follow = follow, lower = 0.45 * s)
             // Rise and swing wide to show the length of the straight.
             MomentKind.STRAIGHT -> chase(d, orbitRad = s * Math.toRadians(70.0), closer = -0.2 * s, follow = follow, lower = -0.6 * s)
             else -> chase(d, orbitRad = s * Math.toRadians(55.0), closer = 0.28 * s, follow = follow)

@@ -29,6 +29,9 @@ All notable changes to Bumblebee. Versions follow [Semantic Versioning](https://
 - **Riding highlights.** The video can now pause on the hardest corner (with its speed and the
   lean it needed), the quickest pull-away from a stop (0–50 km/h time) and the longest straight,
   all read from the GPS, each with its own camera move.
+- **Town pauses.** The video slows over the busiest built-up stretch or two of the route and the
+  camera comes down over them, so buildings show even in a long ride's video, where the camera
+  otherwise flies too high for them.
 - **Trees and landmarks.** With roads, water and parks on, woods and parks near the route get
   simple trees, and places of worship, lakes and peaks near the road get small name tags.
 - **Records on the closing card.** Lines like "Your 3rd longest ride", "Your highest top speed

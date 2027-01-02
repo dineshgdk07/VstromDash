@@ -542,8 +542,19 @@ class RideVideoPlan private constructor(
                 val clock = s.ts?.let { CLOCK.format(Instant.ofEpochMilli(it).atZone(input.zone)) }
                 VideoMoment(MomentKind.PHOTO, d, s.photo.caption ?: clock ?: "On the way", "", s.photo.id)
             }
+            // Buildings sit on whatever ground there is; terrain is always there to fall back to.
+            val built = if (!config.buildings) {
+                null
+            } else if (buildingLoader == null) {
+                BuildingResult(null, Buildings.NOTE_OFFLINE)
+            } else {
+                runCatching { buildingLoader.load(path.points, land.frame, buildingCap) }.getOrElse { BuildingResult(null, Buildings.NOTE_OFFLINE) }
+            }
+            // A town gets a pause, low and slow, so its buildings show even on a long, fast video.
+            val townLabels = if (config.placeLabels) labels(input.places, path, land) else emptyList()
+            val townMoments = if (config.highlights) built?.layer?.let { Towns.find(it, path, townLabels) }.orEmpty() else emptyList()
             val riding = if (config.highlights) Highlights.find(path, alongD, alongTs, speeds) else emptyList()
-            val candidates = Moments.candidates(samples, stops, refuels) + photoMoments + riding
+            val candidates = Moments.candidates(samples, stops, refuels) + photoMoments + riding + townMoments
 
             val length = VideoLength.range((total) / 1000, candidates.size)
             val totalS = (config.lengthS ?: length.recommended).coerceIn(length.min, length.max).toDouble()
@@ -576,14 +587,6 @@ class RideVideoPlan private constructor(
             }
             val first = kept.first()
             val sun = SunPosition.at(input.startTs, first.lat, first.lng)
-            // Buildings sit on whatever ground there is; terrain is always there to fall back to.
-            val built = if (!config.buildings) {
-                null
-            } else if (buildingLoader == null) {
-                BuildingResult(null, Buildings.NOTE_OFFLINE)
-            } else {
-                runCatching { buildingLoader.load(path.points, land.frame, buildingCap) }.getOrElse { BuildingResult(null, Buildings.NOTE_OFFLINE) }
-            }
             val groundMap = if (!config.streets) {
                 null
             } else if (groundLoader == null) {
@@ -598,7 +601,7 @@ class RideVideoPlan private constructor(
                 built?.note,
                 groundMap?.map,
                 groundMap?.note,
-                (if (config.placeLabels) labels(input.places, path, land) else emptyList()) +
+                townLabels +
                     (if (config.landmarks) groundMap?.map?.let { landmarkLabels(it, path, land, ex) }.orEmpty() else emptyList()),
                 if (config.trees) groundMap?.map?.let { Trees.scatter(it, path.points, built?.layer) } else null,
                 photoSpots,
