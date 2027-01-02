@@ -105,4 +105,21 @@ class ExtrasTest {
         assertEquals(1.0, slow.speedWiden(d), 1e-9)
         assertEquals(1.0, normal.speedWiden(d), 1e-9)
     }
+
+    @Test fun `the busiest built-up stretches become town pauses`() {
+        val long = RoutePath.build((0..3000).map { frame.lat(it * 20.0) to frame.lng(0.0) }, flat, 1.0)
+        fun block(y0: Double, n: Int) = (0 until n).map { k ->
+            val x = 30.0 + (k % 20) * 15
+            val y = y0 + (k / 20) * 15
+            BuildingFootprint(doubleArrayOf(x, x + 8, x + 8, x), doubleArrayOf(y, y, y + 8, y + 8), 6.0, false, 0.5f)
+        }
+        val layer = BuildingLayer(block(20_000.0, 900) + block(45_000.0, 400) + block(48_000.0, 300) + block(8_000.0, 100), emptySet())
+        val label = PlaceLabel("Hosur", 20_500.0, Vec3(0.0, 20_500.0, 900.0))
+        val towns = Towns.find(layer, long, listOf(label))
+        assertEquals(2, towns.size)
+        assertEquals("Through Hosur", towns[0].title)
+        assertTrue(abs(towns[0].distanceM - 20_300) < 1_500)
+        assertEquals("Through town", towns[1].title)
+        assertTrue(towns.all { it.kind == MomentKind.TOWN })
+    }
 }

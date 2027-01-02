@@ -73,7 +73,7 @@ object Buildings {
     const val ZOOM = 14
     const val STRIP_M = 400.0
     const val ROAD_CLEAR_M = 8.0
-    const val MAX_TILES = 160
+    const val MAX_TILES = 320
     const val MIN_BUILDINGS = 20
     const val FLOOR_M = 3.2
     const val EXPORT_CAP = 30_000

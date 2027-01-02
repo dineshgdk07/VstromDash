@@ -323,6 +323,10 @@ private fun Setup(ui: StudioUi, failed: String?, vm: VideoStudioViewModel) {
                             found.estimatedShare > 0.5 -> ". Most heights are estimated."
                             found.footprints.any { it.satellite } -> ". Heights measured from satellite images."
                             else -> "."
+                        } + if (ui.plan.routeKm > LONG_RIDE_KM && !config.lowCamera) {
+                            " On a ride this long the camera flies high to keep up, so buildings show mostly in the pauses over towns. The low chase camera shows more."
+                        } else {
+                            ""
                         }
                         else -> ui.plan.buildingNote
                     }
@@ -766,3 +770,6 @@ private fun clock(seconds: Double): String {
     val s = seconds.roundToInt().coerceAtLeast(0)
     return "%d:%02d".format(Locale.ENGLISH, s / 60, s % 60)
 }
+
+/** Past this, the chase camera flies too high for buildings to show except over towns. */
+private const val LONG_RIDE_KM = 150.0

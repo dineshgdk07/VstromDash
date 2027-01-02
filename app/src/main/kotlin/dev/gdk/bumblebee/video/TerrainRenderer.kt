@@ -1399,8 +1399,8 @@ class TerrainRenderer(
         """
 
         /** Camera height over the ground where buildings are whole, and where they've sunk away. */
-        const val BUILDINGS_FULL_M = 1_400.0
-        const val BUILDINGS_GONE_M = 3_200.0
+        const val BUILDINGS_FULL_M = 1_800.0
+        const val BUILDINGS_GONE_M = 4_500.0
 
         const val BUILDING_VS = """#version 300 es
             layout(location = 0) in vec3 aPos;
