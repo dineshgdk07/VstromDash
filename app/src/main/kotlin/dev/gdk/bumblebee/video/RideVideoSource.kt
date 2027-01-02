@@ -4,6 +4,7 @@ import android.content.Context
 import dev.gdk.bumblebee.DashApp
 import androidx.compose.ui.graphics.toArgb
 import dev.gdk.bumblebee.R
+import dev.gdk.bumblebee.data.local.toRecord
 import dev.gdk.bumblebee.ride.FuelEventType
 import java.time.Instant
 import java.time.ZoneId
@@ -48,6 +49,29 @@ object RideVideoSource {
             fuelBars = fuelBars(app, rideId),
             photos = VideoPhotoStore(app).list(rideId),
             music = MusicStore(app).track(),
+            records = if (ride.isDemo) emptyList() else runCatching { records(app, ride) }.getOrDefault(emptyList()),
+        )
+    }
+
+    /**
+     * Where this ride stands among the rider's others, for the closing card: the same rides every
+     * record badge in the app is judged against (finished, not demo, not merged), and for the
+     * same-road line, the route groups over the latest 50 rides.
+     */
+    private suspend fun records(app: DashApp, ride: dev.gdk.bumblebee.data.local.RideEntity): List<String> {
+        val rides = app.capture.finishedRides().filter { !it.isDemo && it.mergedIntoId == null }
+        val others = rides.filter { it.id != ride.id }
+        if (others.isEmpty()) return emptyList()
+        val recent = (listOf(ride) + others).take(50).map { it.id }.distinct()
+        val cluster = app.capture.routeClusters(recent)
+            .filter { it.clusterId != dev.gdk.bumblebee.ride.RouteClustering.UNTRACKED }
+            .firstOrNull { ride.id in it.rideIds }
+        val mates = if (cluster == null) emptyList() else others.filter { it.id in cluster.rideIds }
+        return ClosingRecords.lines(
+            ride.toRecord(),
+            others.map { it.toRecord() },
+            mates.map { it.toRecord() },
+            ZoneId.systemDefault(),
         )
     }
 

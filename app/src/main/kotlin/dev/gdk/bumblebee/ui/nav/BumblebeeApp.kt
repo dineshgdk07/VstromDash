@@ -41,6 +41,7 @@ import dev.gdk.bumblebee.MainActivity
 import dev.gdk.bumblebee.share.SharePrompt
 import dev.gdk.bumblebee.ui.ride.RideViewModel
 import dev.gdk.bumblebee.ble.BikeBridgeService
+import dev.gdk.bumblebee.ble.android.BlePermissions
 import dev.gdk.bumblebee.gps.PhoneGps
 import dev.gdk.bumblebee.ui.cockpit.CockpitScreen
 import dev.gdk.bumblebee.ui.explorer.ExplorerScreen
@@ -643,17 +644,28 @@ private fun GpsBinder() {
     fun anyLocation() = gps.hasPermission() ||
         androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
         android.content.pm.PackageManager.PERMISSION_GRANTED
+    // A saved bike needs Nearby devices to link. After a reinstall that restores a backup the bike
+    // comes back but the permission does not, so ask for it here too, not only in Garage.
+    fun bikeSaved() = !(context.applicationContext as DashApp).prefs.bikeMac.isNullOrBlank()
     var granted by remember { mutableStateOf(anyLocation()) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-        granted = result.values.any { it } || anyLocation()
+    var nearby by remember { mutableStateOf(BlePermissions.canConnect(context)) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        granted = anyLocation()
+        nearby = BlePermissions.canConnect(context)
     }
     LaunchedEffect(Unit) {
-        if (!granted) {
-            launcher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+        val ask = buildList {
+            if (!granted) {
+                add(Manifest.permission.ACCESS_FINE_LOCATION)
+                add(Manifest.permission.ACCESS_COARSE_LOCATION)
+            }
+            if (!nearby && bikeSaved()) addAll(BlePermissions.nearby)
         }
+        if (ask.isNotEmpty()) launcher.launch(ask.toTypedArray())
     }
-    LaunchedEffect(granted) {
-        if (!granted) return@LaunchedEffect
+    LaunchedEffect(granted, nearby) {
+        if (!granted && !nearby) return@LaunchedEffect
+        // Starting again after Nearby devices is allowed retries the saved bike's link.
         BikeBridgeService.start(context)
     }
 }

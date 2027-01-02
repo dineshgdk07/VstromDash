@@ -32,6 +32,7 @@ object OpenBuildings {
     const val MIN_HEIGHT_M = 2.5
     const val CREDIT = "Heights: Google Open Buildings 2.5D (CC BY 4.0)"
     private const val NO_DATA = -99f
+    private const val KEEP_TILES = 12
 
     /** Heights in metres for [footprints] in [frame], NaN where the data has none. */
     fun heights(footprints: List<BuildingFootprint>, frame: LocalFrame, source: HeightSource, maxTiles: Int = 160): DoubleArray {
@@ -46,7 +47,15 @@ object OpenBuildings {
         for ((epsg, idx) in zones) {
             val rasters = runCatching { source.rasters(epsg) }.getOrNull() ?: continue
             val zone = epsg % 100
-            for (i in idx) {
+            // Visit buildings raster by raster and kilometre by kilometre, so the few tiles kept in
+            // memory are the ones the next buildings need, whatever order the buildings came in.
+            val order = idx.mapNotNull { i ->
+                val (cx, cy) = Buildings.centroid(footprints[i].xs, footprints[i].ys)
+                val (ce, cn) = Utm.forward(frame.lat(cy), frame.lng(cx), zone)
+                val r = rasters.indexOfFirst { it.contains(ce, cn) }
+                if (r < 0) null else Triple(i, r, (floor(cn / 1024).toLong() shl 32) + floor(ce / 1024).toLong())
+            }.sortedWith(compareBy({ it.second }, { it.third }))
+            for ((i, r, _) in order) {
                 val fp = footprints[i]
                 val es = DoubleArray(fp.xs.size)
                 val ns = DoubleArray(fp.xs.size)
@@ -55,10 +64,7 @@ object OpenBuildings {
                     es[k] = e
                     ns[k] = n
                 }
-                val ce = es.average()
-                val cn = ns.average()
-                val raster = rasters.firstOrNull { it.contains(ce, cn) } ?: continue
-                out[i] = runCatching { reader.heightUnder(raster, es, ns) }.getOrNull() ?: Double.NaN
+                out[i] = runCatching { reader.heightUnder(rasters[r], es, ns) }.getOrNull() ?: Double.NaN
                 if (reader.exhausted) return out
             }
         }
@@ -69,7 +75,8 @@ object OpenBuildings {
     private class Reader(private val source: HeightSource, private val maxTiles: Int) {
         private val headers = HashMap<String, Pair<List<GeoTiff.Image>, Boolean>?>()
         private val tiles = object : LinkedHashMap<String, FloatArray?>(64, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, FloatArray?>?) = size > 48
+            // Each is about 1 MB of floats; a dozen is plenty when buildings come in order.
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, FloatArray?>?) = size > KEEP_TILES
         }
         private var reads = 0
         private var failures = 0

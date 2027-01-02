@@ -45,7 +45,13 @@ enum class AreaKind { GREEN, WATER, URBAN }
 class GroundArea(val rings: List<Pair<DoubleArray, DoubleArray>>, val kind: AreaKind, val strength: Float)
 
 /** Roads to draw as strips on the terrain, and areas to tint it, from OpenStreetMap vector tiles. */
-class GroundMap(val roads: List<Road>, val areas: List<GroundArea>) {
+/** What a landmark is, for its label's look. */
+enum class LandmarkKind { WORSHIP, LAKE, PEAK }
+
+/** A named place worth pinning, in the plan's local metres; [eleM] for peaks that give one. */
+class Landmark(val name: String, val x: Double, val y: Double, val kind: LandmarkKind, val eleM: Int? = null)
+
+class GroundMap(val roads: List<Road>, val areas: List<GroundArea>, val landmarks: List<Landmark> = emptyList()) {
     val credit: String get() = CREDIT
 
     companion object {
@@ -71,6 +77,9 @@ object Ground {
     const val AREA_ZOOM = 12
     const val MAX_AREA_TILES = 30
     const val MAX_ROAD_POINTS = 250_000
+
+    /** Most outline points kept for water, green and built-up areas, whatever the ride's length. */
+    const val MAX_AREA_POINTS = 400_000
     const val NOTE_OFFLINE = "Couldn't get map data (offline?), so the ground shows no roads."
     const val NOTE_NONE = "No map data around this route, so the ground shows no roads."
 
@@ -89,15 +98,14 @@ object Ground {
             wide = wide.sortedBy { (it.x + 0.5 - mx) * (it.x + 0.5 - mx) + (it.y + 0.5 - my) * (it.y + 0.5 - my) }.take(MAX_AREA_TILES)
         }
         val tiles = near + wide
-        val fetched = source.fetch(tiles)
-        val failed = fetched.count { it is TileFetch.Failed }
-        if (failed * 2 > tiles.size) return GroundResult(null, NOTE_OFFLINE)
-
         val roads = ArrayList<Road>()
         val areas = ArrayList<GroundArea>()
+        val landmarks = ArrayList<Landmark>()
         var points = 0
-        for ((i, t) in tiles.withIndex()) {
-            val f = fetched.getOrNull(i) as? TileFetch.Data ?: continue
+        var areaPoints = 0
+        // A batch at a time, so a long ride never holds all its tiles at once.
+        val failed = Buildings.fetchInBatches(source, tiles) { t, fetched ->
+            val f = fetched as? TileFetch.Data ?: return@fetchInBatches
             val vt = VectorTile.decode(f.bytes) { it in LAYERS }
             for (layer in vt.layers) {
                 val ex = layer.extent.toDouble()
@@ -105,6 +113,23 @@ object Ground {
                 for (feature in layer.features) {
                     val cls = feature.tags["class"] as? String
                     when (layer.name) {
+                        "poi", "mountain_peak", "water_name" -> {
+                            if (!feature.isPoint) continue
+                            val kind = landmarkOf(layer.name, cls) ?: continue
+                            val name = nameOf(feature.tags) ?: continue
+                            val pts = feature.points()
+                            var k = 0
+                            while (k + 1 < pts.size) {
+                                val px = pts[k]
+                                val py = pts[k + 1]
+                                k += 2
+                                // Points are kept by the tile they fall in, so no landmark comes twice.
+                                if (px < bx0 || py < by0 || px >= bx1 || py >= by1) continue
+                                val (xs, ys) = toLocal(doubleArrayOf(px, py), ex, f.at, frame)
+                                val ele = (feature.tags["ele"] as? Number)?.toInt()
+                                landmarks += Landmark(name, xs[0], ys[0], kind, ele)
+                            }
+                        }
                         "transportation" -> {
                             if (t.z != ROAD_ZOOM || !feature.isLine) continue
                             if (feature.tags["brunnel"] == "tunnel") continue
@@ -128,7 +153,9 @@ object Ground {
                             if (!feature.isPolygon) continue
                             val (kind, strength) = areaOf(layer.name, cls) ?: continue
                             for (poly in feature.polygons()) {
+                                if (areaPoints > MAX_AREA_POINTS) break
                                 val rings = poly.mapNotNull { r -> Buildings.clip(r, bx0, by0, bx1, by1)?.let { toLocal(it, ex, f.at, frame) } }
+                                areaPoints += rings.sumOf { it.first.size }
                                 if (rings.isNotEmpty()) areas += GroundArea(rings, kind, strength)
                             }
                         }
@@ -136,11 +163,29 @@ object Ground {
                 }
             }
         }
+        if (failed * 2 > tiles.size) return GroundResult(null, NOTE_OFFLINE)
         if (roads.isEmpty() && areas.isEmpty()) return GroundResult(null, NOTE_NONE)
-        return GroundResult(GroundMap(roads, areas), null)
+        return GroundResult(GroundMap(roads, areas, landmarks.distinctBy { "${it.name}|${(it.x / 200).toInt()}|${(it.y / 200).toInt()}" }), null)
     }
 
-    private val LAYERS = setOf("transportation", "water", "waterway", "landcover", "landuse", "park")
+    private val LAYERS = setOf("transportation", "water", "waterway", "landcover", "landuse", "park", "poi", "mountain_peak", "water_name")
+
+    /** Which point features are landmarks: places of worship, lakes, and peaks. */
+    fun landmarkOf(layer: String, cls: String?): LandmarkKind? = when (layer) {
+        "poi" -> if (cls == "place_of_worship") LandmarkKind.WORSHIP else null
+        "mountain_peak" -> if (cls == null || cls == "peak" || cls == "volcano") LandmarkKind.PEAK else null
+        "water_name" -> if (cls == null || cls == "lake") LandmarkKind.LAKE else null
+        else -> null
+    }
+
+    /** A name the video's fonts can show: the English or Latin form first, else the local one if it's Latin script. */
+    fun nameOf(tags: Map<String, Any>): String? {
+        for (k in listOf("name:en", "name_en", "name:latin", "name_int", "name")) {
+            val v = (tags[k] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+            if (v.all { it.code < 0x0250 || !it.isLetter() }) return v.take(40)
+        }
+        return null
+    }
 
     /** How an area layer and class tint the ground, or null to leave it out. */
     fun areaOf(layer: String, cls: String?): Pair<AreaKind, Float>? = when (layer) {

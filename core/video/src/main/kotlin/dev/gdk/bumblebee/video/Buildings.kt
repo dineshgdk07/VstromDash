@@ -73,7 +73,7 @@ object Buildings {
     const val ZOOM = 14
     const val STRIP_M = 400.0
     const val ROAD_CLEAR_M = 8.0
-    const val MAX_TILES = 160
+    const val MAX_TILES = 320
     const val MIN_BUILDINGS = 20
     const val FLOOR_M = 3.2
     const val EXPORT_CAP = 30_000
@@ -115,16 +115,15 @@ object Buildings {
             tiles = tilesAlong(route, frame, strip)
         }
         if (tiles.size > MAX_TILES) tiles = List(MAX_TILES) { tiles[it * tiles.size / MAX_TILES] }
-        val fetched = source.fetch(tiles)
-        val failed = fetched.count { it is TileFetch.Failed }
-        if (failed * 2 > tiles.size) return BuildingResult(null, NOTE_OFFLINE, tiles.size, failed)
-
         val near = RouteIndex(route, strip)
-        val decoded = HashMap<Pair<TileId, BuildingData>, VectorTile>()
+        // A parent tile serves several children, so keep the last few decoded; never all of them.
+        val decoded = object : LinkedHashMap<Pair<TileId, BuildingData>, VectorTile>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<TileId, BuildingData>, VectorTile>?) = size > DECODED_KEEP
+        }
         val sources = HashSet<BuildingData>()
         val found = ArrayList<Pair<BuildingFootprint, Double>>()
-        for ((i, t) in tiles.withIndex()) {
-            val f = fetched.getOrNull(i) as? TileFetch.Data ?: continue
+        val failed = fetchInBatches(source, tiles) { t, f ->
+            if (f !is TileFetch.Data) return@fetchInBatches
             val vt = decoded.getOrPut(f.at to f.source) { VectorTile.decode(f.bytes, ::isBuildingLayer) }
             for (layer in vt.layers) for (feature in layer.features) {
                 if (!feature.isPolygon) continue
@@ -137,13 +136,42 @@ object Buildings {
                     sources += f.source
                 }
             }
+            // A long ride finds far more than it can keep; trim as it goes so the list stays small.
+            if (found.size > cap * 2) trimTo(found, cap)
         }
+        if (failed * 2 > tiles.size) return BuildingResult(null, NOTE_OFFLINE, tiles.size, failed)
         if (found.size < MIN_BUILDINGS) return BuildingResult(null, NOTE_NONE, tiles.size, failed)
-        val kept = if (found.size <= cap) found.map { it.first } else {
-            found.sortedByDescending { (fp, d) -> fp.area / (1 + d / 150) }.take(cap).map { it.first }
-        }
+        if (found.size > cap) trimTo(found, cap)
+        val kept = found.map { it.first }
         return BuildingResult(BuildingLayer(kept, sources), null, tiles.size, failed)
     }
+
+    /** Keeps the [cap] buildings that matter most: big ones, near the road. */
+    private fun trimTo(found: ArrayList<Pair<BuildingFootprint, Double>>, cap: Int) {
+        val best = found.sortedByDescending { (fp, d) -> fp.area / (1 + d / 150) }.take(cap)
+        found.clear()
+        found.addAll(best)
+    }
+
+    /**
+     * Fetches [tiles] [FETCH_BATCH] at a time and hands each to [use] in order, so only one batch
+     * of tile bytes is held at once however long the ride. Returns how many failed.
+     */
+    fun fetchInBatches(source: BuildingSource, tiles: List<TileId>, use: (TileId, TileFetch) -> Unit): Int {
+        var failed = 0
+        for (batch in tiles.chunked(FETCH_BATCH)) {
+            val fetched = source.fetch(batch)
+            for ((i, t) in batch.withIndex()) {
+                val f = fetched.getOrNull(i) ?: TileFetch.Failed
+                if (f is TileFetch.Failed) failed++
+                use(t, f)
+            }
+        }
+        return failed
+    }
+
+    const val FETCH_BATCH = 16
+    private const val DECODED_KEEP = 8
 
     /** Zoom-[ZOOM] tiles touching a [strip]-wide band along the route, in route order. */
     fun tilesAlong(route: List<Vec3>, frame: LocalFrame, strip: Double): List<TileId> {

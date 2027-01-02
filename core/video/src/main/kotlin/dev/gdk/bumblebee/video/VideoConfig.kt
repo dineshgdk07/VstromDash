@@ -64,6 +64,14 @@ data class VideoConfig(
     val bank: Double = 0.6,
     /** Rise to a near top-down view over hairpins. */
     val hairpinView: Boolean = true,
+    /** A lower, closer chase camera, nearer the road. */
+    val lowCamera: Boolean = false,
+    /** The view widens and the edges blur a little when the ride is fast. */
+    val speedFeel: Boolean = true,
+    /** Pauses on the hardest corner, the quickest pull-away and the longest straight, from the GPS. */
+    val highlights: Boolean = true,
+    /** Records on the closing card, like "Your 3rd longest ride" or a quicker time on a usual route. */
+    val records: Boolean = true,
     // Look
     val pathWidth: Double = 1.0,
     val glow: Double = 1.0,
@@ -86,6 +94,10 @@ data class VideoConfig(
     val streets: Boolean = false,
     /** The sun casts shadows from buildings and hills. */
     val shadows: Boolean = true,
+    /** Simple trees in parks and woods near the route; needs [streets]. */
+    val trees: Boolean = true,
+    /** Names of temples, lakes and peaks near the route, pinned in 3D; needs [streets]. */
+    val landmarks: Boolean = true,
     /** Towns along the route, pinned in 3D as they come into view. */
     val placeLabels: Boolean = true,
     val vignette: Boolean = true,
@@ -141,6 +153,7 @@ data class VideoConfig(
                 coldOpen = false, chapters = false, bank = 0.3, clouds = 0.0, placeLabels = false,
                 tags = false, marker = MarkerStyle.DOT,
                 trailColor = TrailColor.ACCENT, trailLegend = false, milestones = false, beatPulse = 0.0,
+                speedFeel = false, highlights = false, records = false, landmarks = false,
             )
         }
         // Music is the rider's own, not part of a look; buildings are a choice of map data.
@@ -166,6 +179,10 @@ data class VideoConfig(
         "momentShots" to momentShots,
         "bank" to bank,
         "hairpinView" to hairpinView,
+        "lowCamera" to lowCamera,
+        "speedFeel" to speedFeel,
+        "highlights" to highlights,
+        "records" to records,
         "hud" to hud,
         "clock" to clock,
         "strip" to elevationStrip,
@@ -187,6 +204,8 @@ data class VideoConfig(
         "buildings" to buildings,
         "streets" to streets,
         "shadows" to shadows,
+        "trees" to trees,
+        "landmarks" to landmarks,
         "placeLabels" to placeLabels,
         "vignette" to vignette,
         "grain" to grain,
@@ -225,6 +244,10 @@ data class VideoConfig(
                 momentShots = b("momentShots", d.momentShots),
                 bank = n("bank", d.bank),
                 hairpinView = b("hairpinView", d.hairpinView),
+                lowCamera = b("lowCamera", d.lowCamera),
+                speedFeel = b("speedFeel", d.speedFeel),
+                highlights = b("highlights", d.highlights),
+                records = b("records", d.records),
                 hud = b("hud", d.hud),
                 clock = b("clock", d.clock),
                 elevationStrip = b("strip", d.elevationStrip),
@@ -246,6 +269,8 @@ data class VideoConfig(
                 buildings = b("buildings", d.buildings),
                 streets = b("streets", d.streets),
                 shadows = b("shadows", d.shadows),
+                trees = b("trees", d.trees),
+                landmarks = b("landmarks", d.landmarks),
                 placeLabels = b("placeLabels", d.placeLabels),
                 vignette = b("vignette", d.vignette),
                 grain = b("grain", d.grain),

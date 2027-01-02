@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.gdk.bumblebee.DashApp
 import dev.gdk.bumblebee.ble.ConnectionState
+import dev.gdk.bumblebee.ble.android.BlePermissions
 import dev.gdk.bumblebee.data.local.MaintenancePlanEntity
 import dev.gdk.bumblebee.data.local.toRecord
 import dev.gdk.bumblebee.gps.PhoneGps
@@ -363,6 +364,8 @@ private fun CockpitUiState.derived(bikeMac: String? = this.bikeMac): CockpitUiSt
     val nextWarnings = buildList {
         if (bikeMac == null) {
             add(CockpitWarning(WarningSeverity.INFO, "Pair your bike", "Garage → scan and save the MAC.", WarningFix.Settings))
+        } else if (connection is ConnectionState.Failed && connection.reason == BlePermissions.MISSING_REASON) {
+            add(CockpitWarning(WarningSeverity.WARN, "Allow Nearby devices", "The app needs it to link the bike. Garage → App permissions.", WarningFix.Settings))
         } else if (connection is ConnectionState.Failed) {
             add(CockpitWarning(WarningSeverity.WARN, "Couldn't reach the bike", "Tap Connect in Garage.", WarningFix.Settings))
         }

@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import dev.gdk.bumblebee.DashApp
 import dev.gdk.bumblebee.ble.BikeBridgeService
 import dev.gdk.bumblebee.ble.ConnectionState
+import dev.gdk.bumblebee.ble.android.BlePermissions
 import dev.gdk.bumblebee.ble.android.BleScanner
 import dev.gdk.bumblebee.ble.android.DiscoveredBike
 import dev.gdk.bumblebee.garage.GarageReminders
@@ -139,7 +140,15 @@ class GarageSettingsViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun startScan() {
-        scanner.start()
+        if (!scanner.start()) {
+            val status = if (BlePermissions.canScan(getApplication())) {
+                "Couldn't start the scan. Is Bluetooth on?"
+            } else {
+                "Allow Nearby devices to find your bike."
+            }
+            _ui.update { it.copy(scanning = false, status = status) }
+            return
+        }
         _ui.update { it.copy(scanning = true, status = "Scanning…") }
     }
 
