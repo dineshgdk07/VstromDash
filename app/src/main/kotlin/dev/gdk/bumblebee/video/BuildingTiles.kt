@@ -21,7 +21,6 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class BuildingTiles(context: Context, private val maxBytes: Long = 150L * 1024 * 1024) : BuildingSource {
     private val root = File(context.applicationContext.cacheDir, "buildings")
-    private val memory = ConcurrentHashMap<String, ByteArray>()
     private val overture = Overture()
     private val openFreeMap = OpenFreeMap()
 
@@ -62,12 +61,10 @@ class BuildingTiles(context: Context, private val maxBytes: Long = 150L * 1024 *
     /** Reads a cached tile: the bytes, [TileFetch.Empty] for a marked empty tile, or null when not cached. */
     private fun cached(dir: String, t: TileId, source: BuildingData): TileFetch? {
         val key = "$dir/${t.z}/${t.x}/${t.y}"
-        memory[key]?.let { return TileFetch.Data(it, t, source) }
         val file = File(root, "$key.mvt")
         if (file.exists()) {
             file.setLastModified(System.currentTimeMillis())
             val bytes = runCatching { file.readBytes() }.getOrNull() ?: return null
-            memory[key] = bytes
             return TileFetch.Data(bytes, t, source)
         }
         if (File(root, "$key.none").exists()) return TileFetch.Empty
@@ -79,7 +76,6 @@ class BuildingTiles(context: Context, private val maxBytes: Long = 150L * 1024 *
         val file = File(root, if (bytes == null) "$key.none" else "$key.mvt")
         file.parentFile?.mkdirs()
         runCatching { if (bytes == null) file.writeBytes(ByteArray(0)) else file.writeBytes(bytes) }
-        if (bytes != null) memory[key] = bytes
     }
 
     /** Size of the cache on disk, in bytes. */
@@ -98,7 +94,6 @@ class BuildingTiles(context: Context, private val maxBytes: Long = 150L * 1024 *
     }
 
     fun clear() {
-        memory.clear()
         root.deleteRecursively()
     }
 

@@ -198,6 +198,11 @@ class VideoOverlay(
             var a = edge.coerceIn(0f, 1f) * (1 - ((dist - reach) / (reach * 0.4)).coerceIn(0.0, 1.0)).toFloat()
             if (a <= 0.02f || !plan.canSee(pose.eye, l.anchor + Vec3.UP * 30.0)) continue
             a = a.coerceIn(0f, 1f)
+            val kind = l.kind
+            if (kind != null) {
+                landmarkLabel(l, kind, x, y, a)
+                continue
+            }
             val stalk = 70 * u
             stroke.strokeWidth = 3 * u
             stroke.color = Color.WHITE
@@ -220,6 +225,39 @@ class VideoOverlay(
             label(name, x, top + 37 * u, 30 * u, Color.WHITE, a, fonts.labelBold, tracking = 0.06f)
             text.textAlign = Paint.Align.LEFT
         }
+    }
+
+    /**
+     * A landmark near the road: smaller than a town's tab, with a coloured dot for what it is
+     * (amber for a place of worship, blue for a lake, green for a peak) and a peak's height.
+     */
+    private fun landmarkLabel(l: PlaceLabel, kind: LandmarkKind, x: Float, y: Float, a: Float) {
+        val dot = when (kind) {
+            LandmarkKind.WORSHIP -> Color.rgb(255, 178, 64)
+            LandmarkKind.LAKE -> Color.rgb(96, 180, 255)
+            LandmarkKind.PEAK -> Color.rgb(140, 210, 120)
+        }
+        val stalk = 44 * u
+        stroke.strokeWidth = 2 * u
+        stroke.color = Color.WHITE
+        stroke.alpha = (a * 180).toInt()
+        canvas.drawLine(x, y, x, y - stalk, stroke)
+        val words = listOfNotNull(l.name, l.detail).joinToString("  ·  ")
+        val size = 24 * u
+        text.typeface = fonts.labelBold
+        text.textSize = size
+        val tw = text.measureText(words)
+        val pad = 14 * u
+        val dotW = 18 * u
+        val h = 42 * u
+        val left = x - (tw + dotW) / 2 - pad
+        val top = y - stalk - h
+        fill.color = Color.argb((a * 175).toInt(), 12, 12, 14)
+        canvas.drawRoundRect(RectF(left, top, left + tw + dotW + pad * 2, top + h), h / 2, h / 2, fill)
+        fill.color = dot
+        fill.alpha = (a * 255).toInt()
+        canvas.drawCircle(left + pad + 6 * u, top + h / 2, 6 * u, fill)
+        label(words, left + pad + dotW, top + 29 * u, size, Color.WHITE, a, fonts.labelBold)
     }
 
     /** A white flash across the cut from the cold open into the title. */
@@ -592,6 +630,22 @@ class VideoOverlay(
             plan.ground?.credit,
             plan.buildings?.credit,
         )
+        // Where the ride stands, one line each, coming in after the numbers have counted up.
+        if (cfg.records) {
+            var ry = y + ((stats.size + 1) / 2) * 200 * u + 10 * u
+            val floor = height - (68 + 24 * credits.size + 70) * u
+            plan.input.records.forEachIndexed { i, line ->
+                if (ry > floor) return@forEachIndexed
+                val ra = a * ((shown - 1.2 - i * 0.25) / 0.4).coerceIn(0.0, 1.0).toFloat()
+                if (ra > 0f) {
+                    fill.color = accent
+                    fill.alpha = (ra * 255).toInt()
+                    canvas.drawRoundRect(RectF(left, ry - 30 * u, left + 8 * u, ry + 4 * u), 4 * u, 4 * u, fill)
+                    label(line, left + 26 * u, ry, fitSize(line, fonts.labelBold, 34 * u, width - left * 2 - 26 * u), Color.WHITE, ra, fonts.labelBold)
+                }
+                ry += 56 * u
+            }
+        }
         label("BUMBLEBEE", left, height - (68 + 24 * credits.size) * u, 26 * u, Color.WHITE, a * 0.7f, fonts.labelBold, tracking = 0.25f)
         credits.forEachIndexed { i, c ->
             val yy = height - (30 + 24 * (credits.size - 1 - i)) * u

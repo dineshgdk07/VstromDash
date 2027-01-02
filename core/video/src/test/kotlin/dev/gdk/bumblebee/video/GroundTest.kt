@@ -94,6 +94,11 @@ class GroundTest {
                             ),
                             "park" to listOf(F(3, listOf(listOf(100 to 100, 600 to 100, 600 to 600, 100 to 600)), mapOf("class" to "park"))),
                             "water" to listOf(F(3, listOf(listOf(3000 to 3000, 3500 to 3000, 3500 to 3500, 3000 to 3500)), mapOf("class" to "lake"))),
+                            "poi" to listOf(
+                                F(1, listOf(listOf(2048 to 2100)), mapOf("class" to "place_of_worship", "name" to "ಶಿವ ದೇವಾಲಯ", "name:latin" to "Shiva Temple")),
+                                F(1, listOf(listOf(1000 to 2100)), mapOf("class" to "cafe", "name" to "Corner Cafe")),
+                                F(1, listOf(listOf(1200 to 2100)), mapOf("class" to "place_of_worship", "name" to "ದೇವಾಲಯ")),
+                            ),
                         ),
                     ),
                     t, BuildingData.OPENFREEMAP,
@@ -119,6 +124,19 @@ class GroundTest {
         assertTrue(map.areas.any { it.kind == AreaKind.WATER })
         assertTrue(map.areas.any { it.kind == AreaKind.GREEN && it.strength == 1f }) // the zoom-12 forest
         assertTrue(map.credit.contains("OpenFreeMap"))
+    }
+
+    @Test fun `landmarks keep places of worship with a Latin name, once each`() {
+        val map = Ground.load(route, frame, area, source()).map!!
+        val names = map.landmarks.map { it.name }
+        assertTrue(names.isNotEmpty())
+        assertTrue(names.all { it == "Shiva Temple" })
+        assertTrue(map.landmarks.all { it.kind == LandmarkKind.WORSHIP })
+        // One per tile it sits in, never repeated across tiles.
+        assertEquals(map.landmarks.size, map.landmarks.distinctBy { "${it.x.toInt()}:${it.y.toInt()}" }.size)
+        assertEquals(LandmarkKind.PEAK, Ground.landmarkOf("mountain_peak", "peak"))
+        assertEquals(LandmarkKind.LAKE, Ground.landmarkOf("water_name", "lake"))
+        assertNull(Ground.landmarkOf("water_name", "ocean"))
     }
 
     @Test fun `offline or empty gives a note and no map`() {
